@@ -1,5 +1,6 @@
-let db = { settings: { currency: 'د.ع', company: 'اسم المنشأة', alertPct: 80, pin: '' }, employees: [], moves: [], seq: 1 };
+let db = { settings: { currency: 'د.ع', company: 'اسم المنشأة', alertPct: 80, pin: '', overMode: 'block' }, employees: [], moves: [], seq: 1 };
 let month = new Date().toISOString().slice(0, 7);
+let lic = { activated: false, max: 5, device: '' };
 let tab = 'dash', fEmp = '', fType = '', fq = '';
 const AL = () => +db.settings.alertPct || 80;
 const $ = s => document.querySelector(s);
@@ -77,10 +78,59 @@ function empForm(id) {
   ], v => {
     if (!v.name || !(+v.salary >= 0) || v.salary === '') { notice('أدخل اسم الموظف وراتبه'); return false; }
     const o = { name: v.name, job: v.job, salary: +v.salary, phone: v.phone, active: v.active === '1', debt0: +v.debt0 || 0, inst: +v.inst || 0, since: v.since || month };
+    if (!id && !canAdd(1)) { notice(trialMsg()); return false; }
     if (id) Object.assign(e, o); else db.employees.push({ id: db.seq++, ...o });
     save(); render();
   });
 }
+/* ---------- استيراد الموظفين من Excel ---------- */
+let impRows = [];
+const num = v => { if (typeof v === 'number') return v; const s = String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,،\s]/g, ''); return s === '' ? 0 : Number(s); };
+const HEAD = [['inst', ['قسط', 'inst']], ['debt0', ['دين', 'debt']], ['salary', ['راتب', 'salary']], ['phone', ['هاتف', 'جوال', 'موبايل', 'phone']], ['job', ['وظيف', 'مهنة', 'job']], ['name', ['اسم', 'name']]];
+async function importEmps() {
+  const r = await api.importExcel(); if (!r) return;
+  if (r.error) { notice('تعذرت قراءة الملف: ' + r.error); return; }
+  let rows = r.rows.filter(a => a.some(c => String(c).trim() !== ''));
+  let map = { name: 0, job: 1, salary: 2, phone: 3, debt0: 4, inst: 5 };
+  if (rows.length) { // اكتشاف صف العناوين
+    const m = {}; rows[0].forEach((c, i) => { const t = String(c).trim().toLowerCase(); const h = HEAD.find(([k, ws]) => !(k in m) && ws.some(w => t.includes(w))); if (h) m[h[0]] = i; });
+    if ('name' in m) { map = { name: -1, job: -1, salary: -1, phone: -1, debt0: -1, inst: -1, ...m }; rows = rows.slice(1); }
+  }
+  const seen = new Set(db.employees.map(e => e.name.trim()));
+  impRows = rows.map(a => {
+    const g = k => map[k] >= 0 ? a[map[k]] : '';
+    let phone = String(g('phone') ?? '').trim(); if (/^7\d{9}$/.test(phone)) phone = '0' + phone;
+    const o = { name: String(g('name')).trim(), job: String(g('job')).trim(), salary: num(g('salary')), phone, debt0: num(g('debt0')), inst: num(g('inst')) };
+    let st = 'ok';
+    if (!o.name) st = 'err:الاسم فارغ'; else if (isNaN(o.salary) || isNaN(o.debt0) || isNaN(o.inst) || o.salary < 0) st = 'err:رقم غير صحيح';
+    else if (seen.has(o.name)) st = 'dup'; else seen.add(o.name);
+    return { ...o, st };
+  });
+  if (!impRows.length) { notice('لم أجد أي صفوف بيانات في الملف.'); return; }
+  const ok = impRows.filter(x => x.st === 'ok').length, dup = impRows.filter(x => x.st === 'dup').length, er = impRows.filter(x => x.st.startsWith('err')).length;
+  const lab = x => x.st === 'ok' ? '<span class="tag bonus">جديد</span>' : x.st === 'dup' ? '<span class="tag deduct">موجود مسبقاً</span>' : `<span class="tag withdraw">${esc(x.st.slice(4))}</span>`;
+  const m = $('#modal');
+  m.innerHTML = `<div class="dlg" style="width:780px;max-width:94vw"><h2>معاينة الاستيراد</h2>
+  <p class="sub">جديد: <b>${ok}</b> — موجود مسبقاً: <b>${dup}</b> — به خطأ: <b>${er}</b></p>
+  <div style="max-height:46vh;overflow:auto"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الراتب</th><th>الهاتف</th><th>الدين</th><th>الحالة</th></tr>
+  ${impRows.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.job)}</td><td>${fmt(x.salary)}</td><td>${esc(x.phone)}</td><td>${fmt(x.debt0)}</td><td>${lab(x)}</td></tr>`).join('')}</table></div>
+  ${dup ? `<label>الموظفون الموجودون مسبقاً (بنفس الاسم)</label><select id="f_dupmode"><option value="skip">تجاهلهم</option><option value="update">تحديث بياناتهم</option></select>` : ''}
+  <div class="act"><button class="btn" id="ok">استيراد</button><button class="btn alt" id="no">إلغاء</button></div></div>`;
+  m.classList.add('on');
+  $('#no').onclick = () => m.classList.remove('on');
+  $('#ok').onclick = () => {
+    if (!canAdd(ok)) { notice(trialMsg() + ' (تحاول إضافة ' + ok + ' موظف)'); return; }
+    const upd = $('#f_dupmode') && $('#f_dupmode').value === 'update'; let a = 0, u = 0;
+    impRows.forEach(x => {
+      const o = { name: x.name, job: x.job, salary: x.salary, phone: x.phone, debt0: x.debt0, inst: x.inst };
+      if (x.st === 'ok') { db.employees.push({ id: db.seq++, ...o, active: true, since: month }); a++; }
+      else if (x.st === 'dup' && upd) { const e = db.employees.find(e => e.name.trim() === x.name); if (e) { Object.assign(e, o); u++; } }
+    });
+    m.classList.remove('on'); save(); render();
+    notice('تمت إضافة ' + a + ' موظف' + (u ? ' وتحديث ' + u : '') + '.');
+  };
+}
+
 async function delEmp(id) {
   if (!await notice('حذف الموظف مع كل سحوباته؟', true)) return;
   db.employees = db.employees.filter(e => e.id !== id); db.moves = db.moves.filter(m => m.emp !== id); save(); render();
@@ -97,8 +147,24 @@ function moveForm(empId) {
     { k: 'amount', l: 'المبلغ', t: 'number' }, { k: 'note', l: 'ملاحظة (اختياري)' }
   ], v => {
     if (!(+v.amount > 0) || !v.date) { notice('أدخل مبلغاً صحيحاً وتاريخاً'); return false; }
-    db.moves.push({ id: db.seq++, emp: +v.emp, type: v.type, date: v.date, amount: +v.amount, note: v.note });
-    save(); render();
+    if (v.type === 'repay') { // لا يُقبل تسديد دين إلا إذا كان على الموظف دين، وبحدود المتبقي
+      const e = emp(+v.emp), keep = month;
+      month = v.date.slice(0, 7); const st = stats(e); month = keep;
+      const left = Math.max(0, st.prev - st.r);
+      if (left <= 0) { notice('لا يوجد دين على ' + e.name + ' في هذا الشهر، فلا يمكن تسجيل تسديد دين.'); return false; }
+      if (+v.amount > left) { notice('المبلغ أكبر من الدين المتبقي على ' + e.name + ' (' + left.toLocaleString('en-US') + ' ' + db.settings.currency + ').'); return false; }
+    }
+    const add = () => { db.moves.push({ id: db.seq++, emp: +v.emp, type: v.type, date: v.date, amount: +v.amount, note: v.note }); save(); render(); };
+    if (v.type === 'withdraw') { // سحب أكثر من المتبقي من الراتب
+      const e = emp(+v.emp), left = Math.max(0, mstat(e, v.date.slice(0, 7)).net);
+      if (+v.amount > left) {
+        const L = left.toLocaleString('en-US') + ' ' + db.settings.currency;
+        if (db.settings.overMode !== 'debt') { notice('السحب أكبر من المتبقي من راتب ' + e.name + ' لهذا الشهر (' + L + '). لا يمكن تسجيله.'); return false; }
+        notice('السحب أكبر من المتبقي من راتب ' + e.name + ' (' + L + '). سيُسجَّل الفرق ديناً عليه ويُرحَّل للشهر التالي. هل تريد المتابعة؟', true).then(ok => { if (ok) { add(); $('#modal').classList.remove('on'); } });
+        return false;
+      }
+    }
+    add();
   });
 }
 async function delMove(id) { if (await notice('حذف هذه الحركة؟', true)) { db.moves = db.moves.filter(m => m.id !== id); save(); render(); } }
@@ -143,7 +209,7 @@ function viewDash() {
 }
 function viewEmps() {
   return `<h1>الموظفون</h1><p class="sub">بيانات الموظفين ورواتبهم الأساسية</p>
-  <div class="bar"><button class="btn" onclick="empForm()">إضافة موظف</button><input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
+  <div class="bar"><button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="api.excelTemplate().then(ok=>ok&&notice('تم حفظ القالب. املأه ثم استورده.'))">قالب Excel</button><input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
   <div class="box"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الهاتف</th><th>الراتب</th><th>الدين المتبقي</th><th>الحالة</th><th></th></tr>
   ${db.employees.filter(e => !fq || (e.name + ' ' + (e.job || '')).includes(fq)).map(e => `<tr><td><b>${esc(e.name)}</b></td><td>${esc(e.job)}</td><td>${esc(e.phone)}</td><td>${fmt(e.salary)}</td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
   <td><button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> <button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> <button class="btn del sm" onclick="delEmp(${e.id})">حذف</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>`;
@@ -175,11 +241,136 @@ function exportCsv() {
   const r = active().map(e => { const s = stats(e); return [e.name, e.salary, s.b, s.w, s.d, s.r, s.net, s.debt]; });
   api.saveText(`كشف-رواتب-${month}.csv`, [h, ...r].map(x => x.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n'));
 }
+/* ---------- الكشف السنوي ---------- */
+let yr = String(new Date().getFullYear());
+const ANCSS = `.an{--ink:#12312f;--ink2:#1d4a46;--brass:#b8862b;--red:#b23a48;--green:#2f7d5b;--line:#d5dedc;--mut:#62807c;--soft:#f4f7f6;font-family:'Segoe UI',Tahoma,Arial,sans-serif;color:var(--ink);direction:rtl;font-size:13px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.an *{box-sizing:border-box}
+.an-head{background:var(--ink);color:#fff;border-radius:12px;padding:22px 26px;display:flex;justify-content:space-between;align-items:center;border-bottom:5px solid var(--brass);margin-bottom:16px}
+.an-head small{color:#9fb9b5;display:block;font-size:13px}
+.an-head h1{font-size:24px;margin:4px 0 0;color:#fff}
+.an-year{font-size:40px;font-weight:800;color:var(--brass);text-align:left;line-height:1}
+.an-year small{font-size:11px;font-weight:400;margin-top:8px;color:#9fb9b5}
+.an-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:6px}
+.an-kpis>div{background:#fff;border:1px solid var(--line);border-top:4px solid var(--ink);border-radius:10px;padding:12px 14px}
+.an-kpis>.r{border-top-color:var(--red)}.an-kpis>.g{border-top-color:var(--green)}.an-kpis>.b{border-top-color:var(--brass)}
+.an-kpis small{color:var(--mut)}.an-kpis b{display:block;font-size:17px;margin-top:4px}
+.an-h{font-size:16px;margin:22px 0 10px;padding-right:10px;border-right:4px solid var(--brass)}
+.an-h small{color:var(--mut);font-weight:400;font-size:12px;margin-right:8px}
+.an-t{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line)}
+.an-t th{background:var(--ink);color:#fff;padding:9px 8px;font-size:12px;font-weight:600;text-align:center;border:1px solid var(--ink2)}
+.an-t td{padding:8px;border:1px solid #e3ebe9;text-align:center;font-variant-numeric:tabular-nums}
+.an-t td:first-child,.an-t th:first-child{text-align:right}
+.an-t tbody tr:nth-child(even) td{background:var(--soft)}
+.an-t tfoot td{background:#e6eeec;font-weight:700;border-top:2px solid var(--brass)}
+.an-t .neg{color:var(--red)}.an-t .pos{color:var(--green);font-weight:700}.an-t .mut{color:#9db3af}
+.an-card{background:#fff;border:1px solid var(--line);border-radius:10px;margin-bottom:16px;overflow:hidden;break-inside:avoid;page-break-inside:avoid}
+.an-ch{display:flex;justify-content:space-between;align-items:center;padding:11px 14px;background:var(--soft);border-bottom:2px solid var(--brass)}
+.an-ch b{font-size:15px}.an-ch span{color:var(--mut);font-size:12px;margin-right:8px}
+.an-chips{display:flex;gap:8px}.an-chips i{font-style:normal;background:#fff;border:1px solid var(--line);border-radius:20px;padding:3px 11px;font-size:12px}
+.an-card .an-t{border:0}
+.an-foot{color:var(--mut);font-size:11px;margin-top:14px;text-align:center}`;
+const PDFCSS = `body{margin:0;background:#fff}.an-h.pb{break-before:page;page-break-before:always}.an-card{margin-bottom:14px}`;
+{ const st = document.createElement('style'); st.textContent = ANCSS; document.head.appendChild(st); }
+
+function statsAt(e, mo) { const keep = month; month = mo; try { return stats(e); } finally { month = keep; } }
+function annualData(y) {
+  const cur = new Date().toISOString().slice(0, 7);
+  const months = Array.from({ length: 12 }, (_, i) => y + '-' + String(i + 1).padStart(2, '0'));
+  const hasMoves = (e, mo) => db.moves.some(m => m.emp === e.id && m.date.startsWith(mo));
+  const list = db.employees.filter(e => e.active !== false || hasMoves(e, y + '-'));
+  const Z = () => ({ sal: 0, b: 0, w: 0, d: 0, r: 0, net: 0 }), all = Z();
+  const emps = list.map(e => {
+    const tot = Z();
+    const rows = months.map(mo => {
+      const label = new Date(mo + '-01').toLocaleDateString('ar', { month: 'long' });
+      if (mo > cur || (e.active === false && !hasMoves(e, mo))) return { mo, label, empty: true };
+      const s = statsAt(e, mo), r = { mo, label, sal: e.salary, b: s.b, w: s.w, d: s.d, r: s.r, net: s.net, debt: s.debt };
+      ['sal', 'b', 'w', 'd', 'r', 'net'].forEach(k => { tot[k] += r[k]; all[k] += r[k]; });
+      return r;
+    });
+    const lastMo = months[11] <= cur ? months[11] : (months[0] > cur ? null : cur);
+    return { name: e.name, job: e.job || '', salary: e.salary, rows, tot, debt: lastMo ? statsAt(e, lastMo).debt : 0 };
+  });
+  return { year: y, company: db.settings.company, currency: db.settings.currency, printed: new Date().toISOString().slice(0, 10), emps, tot: all, debt: emps.reduce((a, e) => a + e.debt, 0) };
+}
+const an = n => n ? Number(n).toLocaleString('en-US') : '<span class="mut">–</span>';
+function annualHTML(D, pdf) {
+  const cur = esc(D.currency), k = (t, v, c) => `<div class="${c}"><small>${t}</small><b>${Number(v).toLocaleString('en-US')} ${cur}</b></div>`;
+  const sumRows = D.emps.map(e => `<tr><td><b>${esc(e.name)}</b></td><td>${esc(e.job) || '<span class="mut">–</span>'}</td><td>${an(e.tot.sal)}</td><td>${an(e.tot.b)}</td><td class="neg">${an(e.tot.w)}</td><td>${an(e.tot.d)}</td><td>${an(e.tot.r)}</td><td class="pos">${an(e.tot.net)}</td><td class="${e.debt ? 'neg' : ''}">${an(e.debt)}</td></tr>`).join('');
+  const cards = D.emps.map(e => `<div class="an-card"><div class="an-ch"><div><b>${esc(e.name)}</b><span>${esc(e.job)}</span></div>
+    <div class="an-chips"><i>الراتب الشهري: <b>${Number(e.salary).toLocaleString('en-US')}</b></i><i>الدين المتبقي: <b class="${e.debt ? 'neg' : ''}">${Number(e.debt).toLocaleString('en-US')}</b></i></div></div>
+    <table class="an-t"><thead><tr><th>الشهر</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>الصافي المستحق</th><th>الدين المتبقي</th></tr></thead><tbody>
+    ${e.rows.map(r => r.empty ? `<tr><td>${r.label}</td>${'<td class="mut">–</td>'.repeat(7)}</tr>` : `<tr><td>${r.label}</td><td>${an(r.sal)}</td><td>${an(r.b)}</td><td class="neg">${an(r.w)}</td><td>${an(r.d)}</td><td>${an(r.r)}</td><td class="pos">${an(r.net)}</td><td class="${r.debt ? 'neg' : ''}">${an(r.debt)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td>الإجمالي</td><td>${an(e.tot.sal)}</td><td>${an(e.tot.b)}</td><td class="neg">${an(e.tot.w)}</td><td>${an(e.tot.d)}</td><td>${an(e.tot.r)}</td><td class="pos">${an(e.tot.net)}</td><td class="${e.debt ? 'neg' : ''}">${an(e.debt)}</td></tr></tfoot></table></div>`).join('');
+  return `<div class="an"><div class="an-head"><div><small>${esc(D.company)}</small><h1>الكشف السنوي للرواتب</h1></div><div class="an-year">${D.year}<small>تاريخ الإصدار ${D.printed}</small></div></div>
+  <div class="an-kpis">${k('إجمالي الرواتب', D.tot.sal, '')}${k('إجمالي السحوبات', D.tot.w, 'r')}${k('إجمالي الصافي المستحق', D.tot.net, 'g')}${k('الدين المتبقي', D.debt, 'b')}</div>
+  <h2 class="an-h">ملخص الموظفين<small>المبالغ بالـ ${cur}</small></h2>
+  <table class="an-t"><thead><tr><th>الموظف</th><th>الوظيفة</th><th>الراتب السنوي</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>الصافي المستحق</th><th>الدين المتبقي</th></tr></thead><tbody>${sumRows}</tbody>
+  <tfoot><tr><td colspan="2">الإجمالي</td><td>${an(D.tot.sal)}</td><td>${an(D.tot.b)}</td><td class="neg">${an(D.tot.w)}</td><td>${an(D.tot.d)}</td><td>${an(D.tot.r)}</td><td class="pos">${an(D.tot.net)}</td><td class="${D.debt ? 'neg' : ''}">${an(D.debt)}</td></tr></tfoot></table>
+  <h2 class="an-h${pdf ? ' pb' : ''}">التفصيل الشهري لكل موظف<small>المبالغ بالـ ${cur}</small></h2>${cards}
+  <p class="an-foot">الصافي = الراتب + المكافآت − السحوبات − الخصومات − تسديد الدين. الأشهر القادمة لا تُحسب. الراتب المعروض هو الراتب الحالي لكل الأشهر.</p></div>`;
+}
+function viewAnnual() {
+  const ys = new Set(db.moves.map(m => m.date.slice(0, 4))); ys.add(String(new Date().getFullYear())); ys.add(yr);
+  const D = annualData(yr);
+  return `<div class="bar noprint"><label>السنة</label><select id="yrs" onchange="yr=this.value;render()">${[...ys].sort().reverse().map(y => `<option ${y === yr ? 'selected' : ''}>${y}</option>`).join('')}</select><span class="sp"></span>
+  <button class="btn brass" onclick="annualXlsx()">تصدير Excel</button><button class="btn" onclick="annualPdf()">تصدير PDF</button></div>
+  ${D.emps.length ? annualHTML(D) : '<div class="box"><p class="empty">لا يوجد موظفون لعرض الكشف السنوي.</p></div>'}`;
+}
+async function annualXlsx() {
+  const r = await api.annualXlsx(annualData(yr));
+  if (r === true) notice('تم حفظ ملف Excel.'); else if (r && r.error) notice('تعذر إنشاء الملف: ' + r.error);
+}
+async function annualPdf() {
+  const html = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><style>${ANCSS}${PDFCSS}</style></head><body>${annualHTML(annualData(yr), true)}</body></html>`;
+  const r = await api.annualPdf(html, `الكشف-السنوي-${yr}.pdf`);
+  if (r === true) notice('تم حفظ ملف PDF.'); else if (r && r.error) notice('تعذر إنشاء الملف: ' + r.error);
+}
+
+/* ---------- حول البرنامج ---------- */
+function viewAbout() {
+  return `<h1>حول البرنامج</h1><p class="sub">معلومات المطوّر والتواصل</p>
+  <div class="about"><div class="ab-head"><img src="icon.png" alt=""><div><b>رواتب</b><span>برنامج إدارة رواتب الموظفين وسحوباتهم الشهرية</span><small>الإصدار 1.0.0</small></div></div>
+  <div class="ab-body"><div class="ab-lbl">تصميم وتطوير</div><div class="ab-name">المهندس إبراهيم مؤيد عطارباشي</div>
+  <table class="ab-t"><tr><td>الموقع</td><td>الموصل</td></tr><tr><td>الجهة</td><td>المجموعة الثقافية — شركة المسار الذهبي</td></tr>
+  <tr><td>للتواصل</td><td dir="ltr" style="text-align:right"><b>+964 773 697 0504</b></td></tr></table>
+  <div class="act" style="display:flex;gap:10px;margin-top:18px"><button class="btn brass" onclick="navigator.clipboard.writeText('+9647736970504').then(()=>notice('تم نسخ رقم التواصل.'))">نسخ رقم التواصل</button></div></div></div>`;
+}
+
+/* ---------- تفعيل البرنامج ---------- */
+const canAdd = n => lic.activated || db.employees.length + n <= lic.max;
+const trialMsg = () => 'النسخة غير المفعّلة تسمح بـ ' + lic.max + ' موظفين فقط. فعّل البرنامج من الإعدادات ثم «تفعيل البرنامج» لإضافة المزيد.';
+function viewLicense() {
+  const st = lic.activated
+    ? `<div class="lic-st"><span class="tag ok">مفعّل</span><b>${esc(lic.name)}</b></div><p class="note" style="margin-top:0">${lic.expiry ? 'ينتهي التفعيل بتاريخ ' + esc(lic.expiry) : 'تفعيل دائم'}</p>`
+    : `<div class="lic-st"><span class="tag no">غير مفعّل</span><span>نسخة تجريبية: حتى ${lic.max} موظفين</span></div>${lic.error ? `<p class="note neg" style="margin:0 0 8px">${esc(lic.error)}</p>` : ''}`;
+  return `<div class="set"><h3>تفعيل البرنامج</h3>${st}
+  <label>رقم هذا الجهاز (أرسله للمطوّر للحصول على كود التفعيل)</label><div class="lic-dev" id="lic_dev">${esc(lic.device)}</div>
+  <div class="act" style="display:flex;gap:10px;margin:10px 0 4px"><button class="btn alt sm" onclick="navigator.clipboard.writeText(lic.device).then(()=>notice('تم نسخ رقم الجهاز.'))">نسخ رقم الجهاز</button></div>
+  <label style="margin-top:12px;display:block">${lic.activated ? 'تجديد أو تغيير الكود' : 'كود التفعيل'}</label><textarea class="lic-code" id="s_lic" placeholder="الصق كود التفعيل هنا"></textarea>
+  <div class="act" style="margin-top:12px"><button class="btn brass" onclick="activateLic()">تفعيل</button></div></div>`;
+}
+async function activateLic() {
+  const code = $('#s_lic').value.trim();
+  if (!code) { notice('الصق كود التفعيل أولاً.'); return; }
+  const r = await api.licActivate(code);
+  if (r.error) { notice(r.error); return; }
+  lic = r; render(); notice('تم تفعيل البرنامج باسم: ' + r.name);
+}
+function licBadge() {
+  const b = $('#licbadge'); if (!b) return;
+  b.className = 'licbadge ' + (lic.activated ? 'on' : 'off');
+  b.textContent = lic.activated ? 'مفعّل: ' + lic.name : 'نسخة تجريبية — اضغط للتفعيل';
+  b.onclick = lic.activated ? null : () => { tab = 'settings'; render(); };
+}
+
 function viewSettings() {
-  return `<h1>الإعدادات</h1><p class="sub">بيانات المنشأة والنسخ الاحتياطي</p>
+  return `<h1>الإعدادات</h1><p class="sub">التفعيل وبيانات المنشأة والنسخ الاحتياطي</p>
+  ${viewLicense()}
   <div class="set"><h3>بيانات الكشف</h3><label>اسم المنشأة (يظهر في الطباعة)</label><input id="s_co" value="${esc(db.settings.company)}">
   <label style="margin-top:12px;display:block">العملة</label><input id="s_cur" value="${esc(db.settings.currency)}">
   <label style="margin-top:12px;display:block">تنبيه عند وصول السحب إلى (% من الراتب)</label><input id="s_al" type="number" min="1" max="100" value="${AL()}">
+  <label style="margin-top:12px;display:block">عند سحب مبلغ أكبر من المتبقي من الراتب</label><select id="s_over"><option value="block">منع السحب</option><option value="debt" ${db.settings.overMode === 'debt' ? 'selected' : ''}>السماح بعد تأكيد، وتسجيل الفرق ديناً</option></select>
   <div class="act" style="margin-top:16px"><button class="btn" onclick="saveSettings()">حفظ الإعدادات</button></div></div>
   <div class="set"><h3>النسخ الاحتياطي</h3><div class="bar"><button class="btn alt" onclick="api.backup(db)">حفظ نسخة احتياطية</button><button class="btn alt" onclick="restore()">استرجاع نسخة</button></div>
   <div class="bar" style="margin-top:12px"><button class="btn alt" onclick="api.openBackups()">فتح مجلد النسخ التلقائية</button></div>
@@ -188,7 +379,7 @@ function viewSettings() {
   <div class="act" style="margin-top:14px"><button class="btn" onclick="setPin()">حفظ الرمز</button></div>
   <p class="note">القفل يمنع فتح البرنامج بدون الرمز، لكنه لا يشفّر ملف البيانات نفسه.</p></div>`;
 }
-function saveSettings() { db.settings.company = $('#s_co').value.trim(); db.settings.currency = $('#s_cur').value.trim() || 'د.ع'; db.settings.alertPct = +$('#s_al').value || 80; save(); render(); }
+function saveSettings() { db.settings.company = $('#s_co').value.trim(); db.settings.currency = $('#s_cur').value.trim() || 'د.ع'; db.settings.alertPct = +$('#s_al').value || 80; db.settings.overMode = $('#s_over').value; save(); render(); }
 const hash = s => { let h = 5381; for (const c of s + 'ws') h = ((h * 33) ^ c.charCodeAt(0)) | 0; return String(h >>> 0); };
 async function setPin() {
   const v = $('#s_pin').value.trim();
@@ -211,13 +402,14 @@ async function restore() {
   if (await notice('سيتم استبدال البيانات الحالية. هل تريد المتابعة؟', true)) { db = d; save(); render(); }
 }
 
-const views = { dash: viewDash, emps: viewEmps, moves: viewMoves, payroll: viewPayroll, settings: viewSettings };
+const views = { dash: viewDash, emps: viewEmps, moves: viewMoves, payroll: viewPayroll, annual: viewAnnual, settings: viewSettings, about: viewAbout };
 function render() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === tab));
   $('#' + tab).innerHTML = views[tab]();
+  licBadge();
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
 $('#month').value = month;
 $('#month').onchange = e => { if (e.target.value) { month = e.target.value; render(); } };
-(async () => { const d = await api.load(); if (d) db = d; render(); lockScreen(); })();
+(async () => { const d = await api.load(); if (d) db = d; try { lic = await api.licStatus(); } catch (e) {} render(); lockScreen(); })();

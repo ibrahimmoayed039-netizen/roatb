@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const os = require('os');
 const path = require('path');
 const fs = require('fs');
 let win;
@@ -34,9 +35,68 @@ ipcMain.handle('saveText', async (e, name, text) => {
   if (r.canceled) return false; fs.writeFileSync(r.filePath, '\uFEFF' + text); return true;
 });
 
+/* ---------- استيراد الموظفين من Excel ---------- */
+const cellVal = v => {
+  if (v == null) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'object') { if (v.richText) return v.richText.map(t => t.text).join(''); if ('result' in v) return v.result ?? ''; if (v.text) return v.text; return ''; }
+  return v;
+};
+ipcMain.handle('importExcel', async () => {
+  const r = await dialog.showOpenDialog(win, { filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'csv'] }], properties: ['openFile'] }); refocus();
+  if (r.canceled) return null;
+  try {
+    const ExcelJS = require('exceljs'), f = r.filePaths[0], wb = new ExcelJS.Workbook();
+    if (/\.csv$/i.test(f)) await wb.csv.readFile(f); else await wb.xlsx.readFile(f);
+    const ws = wb.worksheets[0], rows = [];
+    if (!ws) return { error: 'الملف لا يحتوي على أي ورقة.' };
+    ws.eachRow({ includeEmpty: false }, row => { const a = []; for (let i = 1; i <= Math.max(row.cellCount, 6); i++) a.push(cellVal(row.getCell(i).value)); rows.push(a); });
+    return { rows };
+  } catch (e) { return { error: String(e.message || e) }; }
+});
+ipcMain.handle('excelTemplate', async () => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: 'قالب-استيراد-الموظفين.xlsx' }); refocus();
+  if (r.canceled) return false;
+  const ExcelJS = require('exceljs'), wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('الموظفون', { views: [{ rightToLeft: true }] });
+  ws.columns = [{ header: 'الاسم', width: 26 }, { header: 'الوظيفة', width: 20 }, { header: 'الراتب', width: 14 }, { header: 'الهاتف', width: 18, style: { numFmt: '@' } }, { header: 'دين سابق', width: 14 }, { header: 'القسط الشهري', width: 16 }];
+  ws.getRow(1).font = { bold: true };
+  ws.addRow(['أحمد علي', 'محاسب', 750000, '07701234567', 0, 0]);
+  ws.addRow(['سارة حسن', 'سكرتيرة', 600000, '07801234567', 200000, 50000]);
+  await wb.xlsx.writeFile(r.filePath); return true;
+});
+
+/* ---------- الكشف السنوي: تصدير Excel و PDF ---------- */
+ipcMain.handle('annualXlsx', async (e, D) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: `الكشف-السنوي-${D.year}.xlsx`, filters: [{ name: 'Excel', extensions: ['xlsx'] }] }); refocus();
+  if (r.canceled) return false;
+  try { await require('./annual-xlsx').buildAnnual(D, r.filePath); return true; } catch (err) { return { error: String(err.message || err) }; }
+});
+ipcMain.handle('annualPdf', async (e, html, name) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: name, filters: [{ name: 'PDF', extensions: ['pdf'] }] }); refocus();
+  if (r.canceled) return false;
+  const tmp = path.join(os.tmpdir(), 'annual-' + Date.now() + '.html'); let w;
+  try {
+    fs.writeFileSync(tmp, html);
+    w = new BrowserWindow({ show: false, width: 1000, height: 1400, webPreferences: { sandbox: true, javascript: false } });
+    await w.loadFile(tmp);
+    const buf = await w.webContents.printToPDF({
+      pageSize: 'A4', printBackground: true, displayHeaderFooter: true, margins: { top: 0.4, bottom: 0.6, left: 0.4, right: 0.4 },
+      headerTemplate: '<span></span>',
+      footerTemplate: '<div style="width:100%;font-size:8px;font-family:Tahoma,Arial;color:#62807c;text-align:center;direction:rtl"><span class="pageNumber"></span> / <span class="totalPages"></span></div>'
+    });
+    fs.writeFileSync(r.filePath, buf); return true;
+  } catch (err) { return { error: String(err.message || err) }; }
+  finally { if (w) w.destroy(); try { fs.unlinkSync(tmp); } catch (x) {} }
+});
+
+/* ---------- التفعيل ---------- */
+const licFile = () => path.join(app.getPath('userData'), 'license.json');
+ipcMain.handle('licStatus', () => require('./license').status(licFile()));
+ipcMain.handle('licActivate', (e, code) => require('./license').activate(licFile(), code));
+
 app.whenReady().then(() => {
   win = new BrowserWindow({
-    width: 1280, height: 800, minWidth: 980, minHeight: 640, autoHideMenuBar: true, title: 'رواتب الموظفين',
+    width: 1280, height: 800, minWidth: 980, minHeight: 640, autoHideMenuBar: true, title: 'رواتب الموظفين', icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
   win.loadFile('index.html');

@@ -6,5 +6,11 @@ contextBridge.exposeInMainWorld('api', {
   restore: () => ipcRenderer.invoke('restore'),
   refocus: () => ipcRenderer.invoke('refocus'),
   openBackups: () => ipcRenderer.invoke('openBackups'),
-  saveText: (n, t) => ipcRenderer.invoke('saveText', n, t)
+  saveText: (n, t) => ipcRenderer.invoke('saveText', n, t),
+  importExcel: () => ipcRenderer.invoke('importExcel'),
+  excelTemplate: () => ipcRenderer.invoke('excelTemplate'),
+  licStatus: () => ipcRenderer.invoke('licStatus'),
+  licActivate: c => ipcRenderer.invoke('licActivate', c),
+  annualXlsx: d => ipcRenderer.invoke('annualXlsx', d),
+  annualPdf: (h, n) => ipcRenderer.invoke('annualPdf', h, n)
 });
