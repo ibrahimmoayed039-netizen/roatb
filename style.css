@@ -101,3 +101,79 @@ tfoot td{font-weight:700;background:#f4f7f6}
 .pager{display:flex;align-items:center;justify-content:center;gap:6px;margin:14px 0;flex-wrap:wrap}.pager .btn[disabled]{opacity:.4;cursor:default}.pg-dots{color:var(--mut)}.pg-info{color:var(--mut);font-size:12px;margin-right:10px}
 
 .pt th,.pt td{white-space:nowrap}.pt th:not(:first-child),.pt td:not(:first-child){text-align:center;font-variant-numeric:tabular-nums}.pt tfoot td{border-top:2px solid var(--line)}
+
+
+/* ===== تصميم مجسَّم ومنظَّم (ظلال وتدرجات وأعماق) ===== */
+body{background:linear-gradient(160deg,#f4f8f7 0%,#e3ebea 100%)}
+.side{background:linear-gradient(180deg,#17403d 0%,#0f2b29 100%);box-shadow:-6px 0 22px rgba(10,30,28,.35),inset -1px 0 0 rgba(255,255,255,.06);z-index:2}
+.brand img{box-shadow:0 4px 10px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.4)}
+nav button{transition:all .15s;border-bottom:1px solid transparent}
+nav button:hover{background:linear-gradient(180deg,#25605b,#1d4a46);box-shadow:0 3px 8px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.1);transform:translateY(-1px)}
+nav button.on{background:linear-gradient(180deg,#2a6b65,#1d4a46);box-shadow:0 5px 12px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.15)}
+.mon input{box-shadow:inset 0 2px 5px rgba(0,0,0,.35)}
+.licbadge,.userbadge{box-shadow:0 3px 8px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.12)}
+
+main{padding:28px 32px}
+h1{text-shadow:0 1px 0 #fff}
+
+/* الأزرار */
+.btn{background:linear-gradient(180deg,#235650 0%,#12312f 100%);box-shadow:0 4px 0 #0a1e1d,0 6px 12px rgba(10,30,28,.3),inset 0 1px 0 rgba(255,255,255,.18);transition:transform .1s,box-shadow .1s;position:relative;top:0}
+.btn:hover{background:linear-gradient(180deg,#2c6a63 0%,#17403d 100%);transform:translateY(-1px)}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #0a1e1d,0 2px 5px rgba(10,30,28,.3),inset 0 1px 3px rgba(0,0,0,.3)}
+.btn.brass{background:linear-gradient(180deg,#d4a14a 0%,#a8781f 100%);box-shadow:0 4px 0 #7d5712,0 6px 12px rgba(125,87,18,.35),inset 0 1px 0 rgba(255,255,255,.4)}
+.btn.brass:hover{background:linear-gradient(180deg,#dcab55 0%,#b4832a 100%)}
+.btn.brass:active{box-shadow:0 1px 0 #7d5712,0 2px 5px rgba(125,87,18,.3),inset 0 1px 3px rgba(0,0,0,.25)}
+.btn.alt{background:linear-gradient(180deg,#fff 0%,#e9f0ef 100%);box-shadow:0 3px 0 #c3d1ce,0 5px 10px rgba(10,30,28,.12),inset 0 1px 0 #fff}
+.btn.alt:hover{background:linear-gradient(180deg,#fff 0%,#dfeae8 100%)}
+.btn.alt:active{box-shadow:0 1px 0 #c3d1ce,inset 0 1px 3px rgba(0,0,0,.15)}
+.btn.del{background:linear-gradient(180deg,#fff 0%,#fbeaec 100%);box-shadow:0 3px 0 #e0b8be,0 5px 10px rgba(178,58,72,.12),inset 0 1px 0 #fff}
+.btn.del:active{box-shadow:0 1px 0 #e0b8be,inset 0 1px 3px rgba(0,0,0,.15)}
+.btn.sm{box-shadow-color:inherit;margin:2px 1px}
+.btn[disabled]{box-shadow:none;transform:none}
+
+/* الحقول: غائرة */
+input,select,textarea{box-shadow:inset 0 2px 4px rgba(10,30,28,.1);border:1px solid #c9d6d3;transition:box-shadow .15s,border-color .15s}
+input:focus,select:focus,textarea:focus{border-color:var(--brass);box-shadow:inset 0 2px 4px rgba(10,30,28,.08),0 0 0 3px rgba(184,134,43,.25)}
+
+/* البطاقات: بارزة */
+.k{background:linear-gradient(180deg,#fff 0%,#f3f7f6 100%);border:1px solid #d3dedb;border-top-width:5px;box-shadow:0 8px 18px rgba(18,49,47,.13),0 2px 4px rgba(18,49,47,.08),inset 0 1px 0 #fff;transition:transform .15s,box-shadow .15s}
+.k:hover{transform:translateY(-3px);box-shadow:0 14px 26px rgba(18,49,47,.18),0 3px 6px rgba(18,49,47,.1),inset 0 1px 0 #fff}
+.k strong{text-shadow:0 1px 0 #fff}
+.box,.set,.about{box-shadow:0 8px 22px rgba(18,49,47,.12),0 2px 5px rgba(18,49,47,.07);border-color:#d3dedb}
+.box{padding:0}
+.dlg{box-shadow:0 24px 60px rgba(10,30,28,.45),0 4px 10px rgba(10,30,28,.2)}
+.modal{backdrop-filter:blur(3px)}
+.alert{box-shadow:0 5px 12px rgba(178,58,72,.15),inset 0 1px 0 rgba(255,255,255,.6)}
+
+/* الجداول: منظمة */
+th{background:linear-gradient(180deg,#f8fbfa 0%,#e7efed 100%);border-bottom:2px solid #c9d6d3;color:#4d6b67;font-weight:700;box-shadow:inset 0 1px 0 #fff}
+td{border-bottom:1px solid #e6eeec}
+tbody tr:nth-child(even) td,table tr:nth-child(even):not(:first-child) td{background:#fafcfc}
+tr:hover td{background:#eef5f3!important}
+.pt tbody tr:hover td{background:#eef5f3!important}
+tfoot td{background:linear-gradient(180deg,#eaf1ef,#dde8e5)!important;box-shadow:inset 0 1px 0 #fff}
+
+/* الوسوم والمقاييس */
+.tag{box-shadow:0 2px 4px rgba(0,0,0,.12),inset 0 1px 0 rgba(255,255,255,.6)}
+.meter{box-shadow:inset 0 2px 4px rgba(0,0,0,.18);background:#dbe5e3}
+.meter i{background:linear-gradient(180deg,#43a07a,#2f7d5b);box-shadow:0 1px 2px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.35)}
+.meter i.mid{background:linear-gradient(180deg,#d6a54a,#b8862b)}.meter i.hi{background:linear-gradient(180deg,#d1566a,#b23a48)}
+.trend i{background:linear-gradient(180deg,#d8e5e2,#b7cbc7);box-shadow:0 4px 8px rgba(18,49,47,.2),inset 0 1px 0 rgba(255,255,255,.6)}
+.trend i.cur{background:linear-gradient(180deg,#d9a84d,#a8781f)}
+
+/* الكشف السنوي وكشف الحساب */
+.an-head{box-shadow:0 10px 22px rgba(18,49,47,.3),inset 0 1px 0 rgba(255,255,255,.1);background:linear-gradient(180deg,#1a4744,#0f2b29)}
+.an-kpis>div{box-shadow:0 7px 16px rgba(18,49,47,.12),inset 0 1px 0 #fff;background:linear-gradient(180deg,#fff,#f3f7f6)}
+.an-t{box-shadow:0 6px 16px rgba(18,49,47,.1)}
+.an-card{box-shadow:0 7px 18px rgba(18,49,47,.12)}
+.an-click:hover td{background:#e3eeeb!important}
+
+.lock{background:radial-gradient(circle at 50% 35%,#1d4a46 0%,#0b2321 80%)}
+.lock input{box-shadow:inset 0 3px 6px rgba(0,0,0,.35)}
+
+@media print{*{box-shadow:none!important;text-shadow:none!important}.btn,.k{transform:none!important}}
+
+/* تنظيم جدول الموظفين: الأرقام والتواريخ لا تنكسر، والأزرار تلتف داخل خليتها */
+#emps td,#emps th{white-space:nowrap;vertical-align:middle}
+#emps td:last-child{white-space:normal;min-width:250px}
+#emps td:nth-child(n+4):nth-child(-n+6),#emps th:nth-child(n+4):nth-child(-n+6){text-align:center;font-variant-numeric:tabular-nums}

@@ -321,9 +321,9 @@ const empList = () => db.employees.filter(e => !fq || (e.name + ' ' + (e.job || 
 function viewEmps() {
   return `<h1>الموظفون</h1><p class="sub">بيانات الموظفين ورواتبهم الأساسية</p>
   <div class="bar">${can('editEmp') ? `<button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button>` : ''}<input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;pages.emps=1;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
-  <div class="box"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الهاتف</th><th>الراتب</th><th>الدين المتبقي</th><th>الحالة</th><th></th></tr>
-  ${paged('emps', empList()).map(e => `<tr><td><b>${esc(e.name)}</b>${e.start ? `<br><small style="color:var(--mut)">باشر: <bdi dir="ltr">${esc(e.start)}</bdi></small>` : ''}</td><td>${esc(e.job)}</td><td>${esc(e.phone)}</td><td>${fmt(salAt(e, month))}</td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
-  <td>${e.active === false || !can('addMove') ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}${can('payroll') ? `<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> ` : ''}${can('acct') ? `<button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> ` : ''}${can('editEmp') ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> ` : ''}${can('delEmp') ? `<button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
+  <div class="box"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الهاتف</th><th>الراتب</th><th>صافي المستحق</th><th>الدين المتبقي</th><th>الحالة</th><th></th></tr>
+  ${paged('emps', empList()).map(e => `<tr><td><b>${esc(e.name)}</b>${e.start ? `<br><small style="color:var(--mut)">باشر: <bdi dir="ltr">${esc(e.start)}</bdi></small>` : ''}</td><td>${esc(e.job)}</td><td>${esc(e.phone)}</td><td>${fmt(salAt(e, month))}</td><td><b class="pos">${fmt(stats(e).net)}</b></td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
+  <td>${e.active === false || !can('addMove') ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}${can('payroll') ? `<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> ` : ''}${can('acct') ? `<button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> ` : ''}${can('editEmp') ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> ` : ''}${can('delEmp') ? `<button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
 }
 function viewMoves() {
   const rows = db.moves.filter(m => m.date.startsWith(month) && (!fEmp || m.emp == fEmp) && (!fType || m.type === fType)).sort((a, b) => byDT(b, a));
@@ -383,7 +383,37 @@ const ANCSS = `.an{--ink:#12312f;--ink2:#1d4a46;--brass:#b8862b;--red:#b23a48;--
 .an-foot{color:var(--mut);font-size:11px;margin-top:14px;text-align:center}
 .an-click{cursor:pointer}.an-click:hover td{background:#e3eeeb!important}
 .an-hint{color:var(--mut);font-size:12px;margin:-2px 2px 8px}
-.dlg.an .an-h{margin-top:18px}`;
+.dlg.an .an-h{margin-top:18px}
+.ac{--g1:#17403d}
+.ac-top{display:flex;align-items:center;gap:18px;background:#fff;border:1px solid var(--line);border-top:6px solid var(--brass);border-radius:14px;padding:20px 22px;margin-bottom:14px}
+.ac-av{width:68px;height:68px;border-radius:50%;background:linear-gradient(145deg,#d4a14a,#a8781f);color:#fff;font-size:32px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none;box-shadow:0 4px 10px rgba(125,87,18,.35),inset 0 1px 0 rgba(255,255,255,.4)}
+.ac-id{flex:1;min-width:0}.ac-id small{color:var(--mut);font-size:12px}.ac-id h1{font-size:26px;margin:2px 0 8px;color:var(--ink)}
+.ac-chips{display:flex;gap:8px;flex-wrap:wrap}.ac-chips i{font-style:normal;background:var(--soft);border:1px solid var(--line);border-radius:20px;padding:3px 12px;font-size:12px}
+.ac-per{text-align:center;border-right:1px dashed var(--line);padding-right:20px;display:flex;flex-direction:column;gap:2px}
+.ac-per small{color:var(--mut);font-size:11px}.ac-per b{font-size:15px}.ac-per span{color:var(--brass);font-size:12px}
+.ac-debt{display:flex;align-items:center;justify-content:space-around;background:linear-gradient(180deg,#1a4744,#0f2b29);color:#fff;border-radius:14px;padding:16px 20px;margin-bottom:14px;border-bottom:5px solid var(--brass)}
+.ac-debt small{display:block;color:#9fb9b5;font-size:12px}.ac-debt b{font-size:22px}.ac-end b{color:#f3c978}.ac-arrow{font-size:30px;color:var(--brass)}
+.ac-tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:6px}
+.ac-t{background:#fff;border:1px solid var(--line);border-right:5px solid var(--ink);border-radius:10px;padding:10px 12px}
+.ac-t.r{border-right-color:var(--red)}.ac-t.g{border-right-color:var(--green)}.ac-t.b{border-right-color:var(--brass)}
+.ac-t small{color:var(--mut);font-size:11px}.ac-t b{display:block;font-size:16px;margin-top:3px}.ac-t b i{font-style:normal;font-size:10px;color:var(--mut);margin-right:4px;font-weight:400}
+.ac-h{font-size:16px;margin:22px 0 10px;display:flex;align-items:center;gap:10px}.ac-h:before{content:"";width:34px;height:4px;border-radius:2px;background:var(--brass)}.ac-h small{color:var(--mut);font-weight:400;font-size:12px}
+.ac-tb{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.ac-tb th{background:#eaf1ef;color:var(--ink2);padding:9px 8px;font-size:12px;text-align:center;border-bottom:2px solid var(--brass)}
+.ac-tb td{padding:9px 8px;text-align:center;border-bottom:1px solid #edf2f1;font-variant-numeric:tabular-nums}
+.ac-tb th:first-child,.ac-tb td:first-child{text-align:right}.ac-tb tbody tr:nth-child(even) td{background:#f8fbfa}
+.ac-tb tfoot td{background:#e3ece9;font-weight:700;border-bottom:0}
+.ac-net{background:#dcefe6;color:var(--green);font-weight:700;border-radius:20px;padding:2px 12px;display:inline-block}
+.ac-tb .neg{color:var(--red)}.ac-tb .mut,.ac .mut{color:#9db3af}
+.ac-mo{background:#fff;border:1px solid var(--line);border-radius:10px;margin-bottom:12px;overflow:hidden;break-inside:avoid;page-break-inside:avoid}
+.ac-mh{display:flex;justify-content:space-between;align-items:center;background:#eaf1ef;padding:8px 14px;border-bottom:2px solid var(--brass)}.ac-mh span{color:var(--mut);font-size:12px}
+.ac-row{display:grid;grid-template-columns:110px 96px 1fr 120px 130px;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid #edf2f1}.ac-row:last-child{border-bottom:0}
+.ac-dt small{display:block;color:var(--mut);font-size:11px}
+.ac-p{justify-self:start;font-size:12px;font-weight:700;border-radius:20px;padding:2px 12px}
+.ac-p.withdraw{background:#f7e3e6;color:var(--red)}.ac-p.deduct{background:#f5ead2;color:#8a6118}.ac-p.repay{background:#dde7f3;color:#2b5a8c}.ac-p.bonus{background:#dcefe6;color:var(--green)}
+.ac-nt{color:#4a625f;font-size:12.5px}.ac-am{font-weight:800;font-size:15px;text-align:left;font-variant-numeric:tabular-nums}.ac .pos{color:var(--green)}.ac .neg{color:var(--red)}
+.ac-rm{text-align:left;font-variant-numeric:tabular-nums;font-size:13px}.ac-rm small{display:block;color:var(--mut);font-size:10px}
+.ac-sig{margin-top:36px;display:flex;justify-content:space-between}.ac-sig span{width:200px;border-top:1px solid var(--ink);padding-top:6px;text-align:center;color:var(--mut);font-size:12px}`;
 const PDFCSS = `body{margin:0;background:#fff}.an-h.pb{break-before:page;page-break-before:always}.an-card{margin-bottom:14px}`;
 { const st = document.createElement('style'); st.textContent = ANCSS; document.head.appendChild(st); }
 
@@ -478,20 +508,25 @@ function acctData(id, from, to) {
     opening: statsAt(e, from).prev, closing: statsAt(e, to).debt };
 }
 function acctHTML(D) {
-  const cur = esc(D.currency), k = (t, v, c) => `<div class="${c}"><small>${t}</small><b>${Number(v).toLocaleString('en-US')} ${cur}</b></div>`;
+  const cur = esc(D.currency), N = v => Number(v).toLocaleString('en-US');
+  const sg = { withdraw: '−', deduct: '−', repay: '−', bonus: '+' };
+  const tile = (t, v, c) => `<div class="ac-t ${c}"><small>${t}</small><b>${N(v)}<i>${cur}</i></b></div>`;
   const byMo = []; D.moves.forEach(x => { let g = byMo.find(g => g.mo === x.mo); if (!g) byMo.push(g = { mo: x.mo, label: x.label, list: [] }); g.list.push(x); });
-  const mv = byMo.map(g => `<tr><td colspan="5" style="background:#e6eeec;font-weight:700;text-align:right">${g.label}</td></tr>` + g.list.map(x => `<tr><td>${esc(x.date + (x.time ? ' ' + x.time : ''))}</td><td>${T[x.type]}</td><td class="${x.type === 'bonus' ? 'pos' : 'neg'}">${an(x.amount)}</td><td class="${x.rem < 0 ? 'neg' : ''}">${x.rem ? Number(x.rem).toLocaleString('en-US') : '<span class="mut">0</span>'}</td><td style="text-align:right">${esc(x.note) || '<span class="mut">–</span>'}</td></tr>`).join('')).join('');
-  return `<div class="an"><div class="an-head"><div><small>${esc(D.company)}</small><h1>كشف حساب موظف</h1></div><div class="an-year" style="font-size:22px;line-height:1.5;text-align:left">${esc(D.emp.name)}<small>تاريخ الإصدار ${D.printed}</small></div></div>
-  <div class="an-chips" style="margin-bottom:14px">${D.emp.job ? `<i>الوظيفة: <b>${esc(D.emp.job)}</b></i>` : ''}<i>الراتب الشهري: <b>${Number(D.emp.salary).toLocaleString('en-US')}</b></i>${D.emp.start ? `<i>باشر العمل: <b><bdi dir="ltr">${esc(D.emp.start)}</bdi></b></i>` : ''}<i>الفترة: <b>${monthName(D.from)} — ${monthName(D.to)}</b></i></div>
-  <div class="an-kpis" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px">${k('الدين في بداية الفترة', D.opening, 'b')}${k('إجمالي السحوبات', D.tot.w, 'r')}${k('إجمالي الخصومات', D.tot.d, 'r')}${k('إجمالي المكافآت', D.tot.b, 'g')}${k('إجمالي تسديد الدين', D.tot.r, 'g')}${k('الدين في نهاية الفترة', D.closing, 'b')}</div>
-  <h2 class="an-h">الملخص الشهري<small>المبالغ بالـ ${cur}</small></h2>
-  ${D.rows.length ? `<table class="an-t"><thead><tr><th>الشهر</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>الصافي المستحق</th><th>الدين المتبقي</th></tr></thead><tbody>
-  ${D.rows.map(r => `<tr><td>${r.label}</td><td>${an(r.sal)}</td><td>${an(r.b)}</td><td class="neg">${an(r.w)}</td><td>${an(r.d)}</td><td>${an(r.r)}</td><td class="pos">${an(r.net)}</td><td class="${r.debt ? 'neg' : ''}">${an(r.debt)}</td></tr>`).join('')}</tbody>
+  const mv = byMo.map(g => `<div class="ac-mo"><div class="ac-mh"><b>${g.label}</b><span>${g.list.length} حركة</span></div>` + g.list.map(x => `<div class="ac-row"><div class="ac-dt"><bdi dir="ltr">${esc(x.date)}</bdi>${x.time ? `<small><bdi dir="ltr">${esc(x.time)}</bdi></small>` : ''}</div><span class="ac-p ${x.type}">${T[x.type]}</span><div class="ac-nt">${esc(x.note) || '<span class="mut">—</span>'}</div><div class="ac-am ${x.type === 'bonus' ? 'pos' : 'neg'}">${sg[x.type]} ${N(x.amount)}</div><div class="ac-rm ${x.rem < 0 ? 'neg' : ''}"><small>المتبقي من الراتب</small>${N(x.rem)}</div></div>`).join('') + '</div>').join('');
+  const ini = esc((D.emp.name || '?').trim().charAt(0));
+  return `<div class="an ac"><div class="ac-top"><div class="ac-av">${ini}</div><div class="ac-id"><small>${esc(D.company)} — كشف حساب موظف</small><h1>${esc(D.emp.name)}</h1>
+  <div class="ac-chips">${D.emp.job ? `<i>${esc(D.emp.job)}</i>` : ''}<i>الراتب الشهري: <b>${N(D.emp.salary)}</b></i>${D.emp.start ? `<i>باشر: <b><bdi dir="ltr">${esc(D.emp.start)}</bdi></b></i>` : ''}</div></div>
+  <div class="ac-per"><small>الفترة</small><b>${monthName(D.from)}</b><span>إلى</span><b>${monthName(D.to)}</b><small style="margin-top:8px">تاريخ الإصدار <bdi dir="ltr">${D.printed}</bdi></small></div></div>
+  <div class="ac-debt"><div><small>الدين في بداية الفترة</small><b>${N(D.opening)} ${cur}</b></div><div class="ac-arrow">←</div><div class="ac-end"><small>الدين في نهاية الفترة</small><b>${N(D.closing)} ${cur}</b></div></div>
+  <div class="ac-tiles">${tile('إجمالي الرواتب', D.tot.sal, 'b')}${tile('إجمالي المكافآت', D.tot.b, 'g')}${tile('إجمالي السحوبات', D.tot.w, 'r')}${tile('إجمالي الخصومات', D.tot.d, 'r')}${tile('إجمالي تسديد الدين', D.tot.r, 'g')}</div>
+  <h2 class="ac-h">الملخص الشهري<small>المبالغ بالـ ${cur}</small></h2>
+  ${D.rows.length ? `<table class="ac-tb"><thead><tr><th>الشهر</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>الصافي المستحق</th><th>الدين المتبقي</th></tr></thead><tbody>
+  ${D.rows.map(r => `<tr><td>${r.label}</td><td>${an(r.sal)}</td><td>${an(r.b)}</td><td class="neg">${an(r.w)}</td><td>${an(r.d)}</td><td>${an(r.r)}</td><td><span class="ac-net">${N(r.net)}</span></td><td class="${r.debt ? 'neg' : ''}">${an(r.debt)}</td></tr>`).join('')}</tbody>
   <tfoot><tr><td>الإجمالي</td><td>${an(D.tot.sal)}</td><td>${an(D.tot.b)}</td><td class="neg">${an(D.tot.w)}</td><td>${an(D.tot.d)}</td><td>${an(D.tot.r)}</td><td></td><td class="${D.closing ? 'neg' : ''}">${an(D.closing)}</td></tr></tfoot></table>` : '<p class="empty">لا توجد أشهر عمل في هذه الفترة.</p>'}
-  <h2 class="an-h">تفصيل الحركات<small>عددها ${D.moves.length}</small></h2>
-  ${D.moves.length ? `<table class="an-t"><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>المتبقي من راتب الشهر</th><th>الملاحظة</th></tr></thead><tbody>${mv}</tbody></table>` : '<p class="empty">لا توجد حركات في هذه الفترة.</p>'}
-  <p style="margin-top:34px;display:flex;justify-content:space-between"><span>توقيع المحاسب: ..........</span><span>توقيع الموظف: ..........</span></p>
-  <p class="an-foot">الصافي = الراتب + المكافآت − السحوبات − الخصومات − تسديد الدين. «المتبقي من راتب الشهر» يتحدّث بعد كل حركة، والقيمة السالبة هي ما زاد عن الراتب وتُرحَّل ديناً للشهر التالي. الدين المتبقي محسوب في نهاية كل شهر.</p></div>`;
+  <h2 class="ac-h">تفصيل الحركات<small>عددها ${D.moves.length}</small></h2>
+  ${D.moves.length ? mv : '<p class="empty">لا توجد حركات في هذه الفترة.</p>'}
+  <div class="ac-sig"><span>توقيع المحاسب</span><span>توقيع الموظف</span></div>
+  <p class="an-foot">الصافي = الراتب + المكافآت − السحوبات − الخصومات − تسديد الدين. «المتبقي من الراتب» يتحدّث بعد كل حركة، والقيمة السالبة هي ما زاد عن الراتب وتُرحَّل ديناً للشهر التالي. الدين المتبقي محسوب في نهاية كل شهر.</p></div>`;
 }
 function viewAcct() {
   if (!db.employees.length) return '<h1>كشف حساب موظف</h1><div class="box"><p class="empty">لا يوجد موظفون بعد.</p></div>';
