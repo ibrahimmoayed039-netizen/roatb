@@ -10,6 +10,10 @@ function normDb(d) {
 }
 /* تاريخ اليوم بالتوقيت المحلي (toISOString يعطي UTC فيتأخر يوماً بعد منتصف الليل في العراق) */
 const today = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
+/* الوقت الحالي (ساعة:دقيقة) بالتوقيت المحلي، ودالة عرض التاريخ مع الوقت وترتيب الحركات زمنياً */
+const nowT = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return p(d.getHours()) + ':' + p(d.getMinutes()); };
+const dtx = x => x.date + (x.time ? ' ' + x.time : '');
+const byDT = (a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '') || a.id - b.id;
 let month = today().slice(0, 7);
 let lic = { activated: false, max: 5, device: '' };
 let cu = null; /* المستخدم الحالي */
@@ -80,8 +84,8 @@ function notice(msg, ask) {
   });
 }
 
-/* ---------- الصفحات: 20 سطراً في كل صفحة ---------- */
-const PAGE = 20, pages = { emps: 1, moves: 1, dash: 1, payroll: 1 };
+/* ---------- الصفحات: 12 سطراً في كل صفحة ---------- */
+const PAGE = 12, pages = { emps: 1, moves: 1, dash: 1, payroll: 1 };
 let printAll = false; /* عند الطباعة تُعرض كل الأسطر */
 function paged(key, list) {
   const pc = Math.max(1, Math.ceil(list.length / PAGE)); if (pages[key] > pc) pages[key] = pc;
@@ -234,6 +238,7 @@ function moveForm(empId) {
     { k: 'emp', l: 'الموظف', v: empId || list[0].id, opts: list.map(e => [e.id, e.name]) },
     { k: 'type', l: 'نوع الحركة', v: 'withdraw', opts: Object.entries(T) },
     { k: 'date', l: 'التاريخ', t: 'date', v: td.startsWith(month) ? td : month + '-01' },
+    { k: 'time', l: 'الوقت', t: 'time', v: nowT() },
     { k: 'amount', l: 'المبلغ', t: 'number' }, { k: 'note', l: 'ملاحظة (اختياري)' }
   ], v => {
     if (!(+v.amount > 0) || !v.date) { notice('أدخل مبلغاً صحيحاً وتاريخاً'); return false; }
@@ -242,7 +247,7 @@ function moveForm(empId) {
       if (left <= 0) { notice('لا يوجد دين على ' + e.name + ' في هذا الشهر، فلا يمكن تسجيل تسديد دين.'); return false; }
       if (+v.amount > left) { notice('المبلغ أكبر من الدين المتبقي على ' + e.name + ' (' + left.toLocaleString('en-US') + ' ' + db.settings.currency + ').'); return false; }
     }
-    const add = () => { db.moves.push({ id: db.seq++, emp: +v.emp, type: v.type, date: v.date, amount: +v.amount, note: v.note, by: cu ? cu.name : '' }); save(); render(); };
+    const add = () => { db.moves.push({ id: db.seq++, emp: +v.emp, type: v.type, date: v.date, time: v.time || '', amount: +v.amount, note: v.note, by: cu ? cu.name : '' }); save(); render(); };
     if (v.type === 'withdraw') { // سحب أكثر من المتبقي من الراتب
       const e = emp(+v.emp), left = Math.max(0, mstat(e, v.date.slice(0, 7)).net);
       if (+v.amount > left) {
@@ -258,10 +263,10 @@ function moveForm(empId) {
 async function delMove(id) { if (!isAdmin()) return denied(); if (await notice('حذف هذه الحركة؟', true)) { db.moves = db.moves.filter(m => m.id !== id); save(); render(); } }
 function statement(id) {
   const e = emp(id), s = stats(e);
-  const rows = db.moves.filter(x => x.emp === id && x.date.startsWith(month)).sort((a, b) => a.date.localeCompare(b.date));
+  const rows = db.moves.filter(x => x.emp === id && x.date.startsWith(month)).sort(byDT);
   const m = $('#modal');
   m.innerHTML = `<div class="dlg"><p class="sub" style="margin:0 0 4px">${esc(db.settings.company)}</p><h2>قسيمة راتب — ${esc(e.name)} — ${monthName(month)}</h2>
-  <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th></tr>${rows.map(r => `<tr><td>${r.date}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا توجد حركات هذا الشهر</td></tr>'}</table>
+  <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th></tr>${rows.map(r => `<tr><td>${dtx(r)}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا توجد حركات هذا الشهر</td></tr>'}</table>
   <p style="margin-top:14px">الراتب: <b>${fmt(salAt(e, month))}</b> — صافي المستحق: <b class="pos">${fmt(s.net)}</b> — الدين المتبقي: <b class="${s.debt ? 'neg' : 'pos'}">${fmt(s.debt)}</b></p>
   <p style="margin-top:34px;display:flex;justify-content:space-between"><span>توقيع المحاسب: ..........</span><span>توقيع الموظف: ..........</span></p><div class="act"><button class="btn brass" id="pr">طباعة القسيمة</button><button class="btn alt" id="no">إغلاق</button></div></div>`;
   m.classList.add('on'); $('#no').onclick = () => m.classList.remove('on');
@@ -304,13 +309,13 @@ function viewEmps() {
   <td>${e.active === false ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> <button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> ${isAdmin() ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> <button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
 }
 function viewMoves() {
-  const rows = db.moves.filter(m => m.date.startsWith(month) && (!fEmp || m.emp == fEmp) && (!fType || m.type === fType)).sort((a, b) => b.date.localeCompare(a.date));
+  const rows = db.moves.filter(m => m.date.startsWith(month) && (!fEmp || m.emp == fEmp) && (!fType || m.type === fType)).sort((a, b) => byDT(b, a));
   return `<h1>السحوبات والحركات</h1><p class="sub">${monthName(month)} — سحوبات وخصومات ومكافآت</p>
   <div class="bar"><button class="btn" onclick="moveForm()">تسجيل سحب / حركة</button>
   <select onchange="fEmp=this.value;pages.moves=1;render()"><option value="">كل الموظفين</option>${db.employees.map(e => `<option value="${e.id}" ${fEmp == e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
   <select onchange="fType=this.value;pages.moves=1;render()"><option value="">كل الأنواع</option>${Object.entries(T).map(([k, v]) => `<option value="${k}" ${fType === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
   <div class="box"><table><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th>${usersOn() ? '<th>سجّلها</th>' : ''}<th></th></tr>
-  ${paged('moves', rows).map(r => `<tr><td>${r.date}</td><td>${esc(emp(r.emp)?.name)}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td><td>${esc(r.note)}</td>${usersOn() ? `<td>${esc(r.by)}</td>` : ''}<td>${isAdmin() ? `<button class="btn del sm" onclick="delMove(${r.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا توجد حركات في هذا الشهر</td></tr>'}</table></div>${pager('moves', rows.length)}`;
+  ${paged('moves', rows).map(r => `<tr><td>${dtx(r)}</td><td>${esc(emp(r.emp)?.name)}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td><td>${esc(r.note)}</td>${usersOn() ? `<td>${esc(r.by)}</td>` : ''}<td>${isAdmin() ? `<button class="btn del sm" onclick="delMove(${r.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا توجد حركات في هذا الشهر</td></tr>'}</table></div>${pager('moves', rows.length)}`;
 }
 function viewPayroll() {
   const t = totals();
@@ -322,7 +327,7 @@ function viewPayroll() {
 }
 function payInst(id) {
   const e = emp(id), s = stats(e), td = today();
-  db.moves.push({ id: db.seq++, emp: id, type: 'repay', date: td.startsWith(month) ? td : month + '-01', amount: Math.min(e.inst, s.prev), note: 'قسط شهري', by: cu ? cu.name : '' });
+  db.moves.push({ id: db.seq++, emp: id, type: 'repay', date: td.startsWith(month) ? td : month + '-01', time: nowT(), amount: Math.min(e.inst, s.prev), note: 'قسط شهري', by: cu ? cu.name : '' });
   save(); render();
 }
 function exportCsv() {
@@ -412,12 +417,12 @@ function viewAnnual() {
 }
 function annualDetail(i) {
   const D = annualCache, e = D.emps[i]; if (!e) return;
-  const ws = db.moves.filter(m => m.emp === e.id && m.type === 'withdraw' && m.date.startsWith(D.year + '-')).sort((a, b) => a.date.localeCompare(b.date));
+  const ws = db.moves.filter(m => m.emp === e.id && m.type === 'withdraw' && m.date.startsWith(D.year + '-')).sort(byDT);
   const tw = ws.reduce((a, m) => a + m.amount, 0), m = $('#modal'), cur = esc(D.currency);
   m.innerHTML = `<div class="dlg an" style="width:860px;max-width:94vw">
     <div class="an-ch" style="border-radius:10px 10px 0 0;border:1px solid var(--line)"><div><b style="font-size:18px">${esc(e.name)}</b><span>${esc(e.job)}</span></div>${anChips(e)}</div>
     <h3 class="an-h">سحوبات سنة <bdi dir="ltr">${D.year}</bdi><small>عدد السحوبات: ${ws.length} — الإجمالي: ${tw.toLocaleString('en-US')} ${cur}</small></h3>
-    ${ws.length ? `<table class="an-t"><thead><tr><th style="width:50px">#</th><th>التاريخ</th><th>المبلغ</th><th>الملاحظة</th></tr></thead><tbody>${ws.map((w, k) => `<tr><td>${k + 1}</td><td>${esc(w.date)}</td><td class="neg">${an(w.amount)}</td><td style="text-align:right">${esc(w.note) || '<span class="mut">–</span>'}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="2">الإجمالي</td><td class="neg">${an(tw)}</td><td></td></tr></tfoot></table>` : '<p class="empty">لا توجد سحوبات لهذا الموظف في هذه السنة.</p>'}
+    ${ws.length ? `<table class="an-t"><thead><tr><th style="width:50px">#</th><th>التاريخ</th><th>المبلغ</th><th>الملاحظة</th></tr></thead><tbody>${ws.map((w, k) => `<tr><td>${k + 1}</td><td>${esc(dtx(w))}</td><td class="neg">${an(w.amount)}</td><td style="text-align:right">${esc(w.note) || '<span class="mut">–</span>'}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="2">الإجمالي</td><td class="neg">${an(tw)}</td><td></td></tr></tfoot></table>` : '<p class="empty">لا توجد سحوبات لهذا الموظف في هذه السنة.</p>'}
     <h3 class="an-h">التفصيل الشهري<small>المبالغ بالـ ${cur}</small></h3>${anTable(e)}
     <div class="act" style="display:flex;gap:10px;margin-top:16px"><button class="btn" id="cl">إغلاق</button></div></div>`;
   m.classList.add('on'); $('#cl').onclick = () => m.classList.remove('on');
@@ -439,7 +444,7 @@ function acctData(id, from, to) {
   if (from > to) [from, to] = [to, from];
   const rows = [], moves = [], tot = { sal: 0, b: 0, w: 0, d: 0, r: 0 };
   for (let mo = from, n = 0; mo <= to && n < 120; mo = nextMonth(mo), n++) {
-    const wk = worked(e, mo), ms = db.moves.filter(x => x.emp === e.id && x.date.startsWith(mo)).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+    const wk = worked(e, mo), ms = db.moves.filter(x => x.emp === e.id && x.date.startsWith(mo)).sort(byDT);
     if (!wk && !ms.length) continue;
     const s = statsAt(e, mo), label = monthName(mo), sal = wk ? salAt(e, mo) : 0;
     rows.push({ mo, label, sal, b: s.b, w: s.w, d: s.d, r: s.r, net: s.net, debt: s.debt });
@@ -447,7 +452,7 @@ function acctData(id, from, to) {
     let rem = sal; /* المتبقي من راتب الشهر بعد كل حركة (السالب = زيادة عن الراتب تُرحَّل ديناً) */
     ms.forEach(x => {
       if (x.type === 'bonus') rem += x.amount; else if (x.type === 'repay') rem -= Math.min(x.amount, Math.max(0, rem)); else rem -= x.amount;
-      moves.push({ mo, label, date: x.date, type: x.type, amount: x.amount, note: x.note || '', by: x.by || '', rem });
+      moves.push({ mo, label, date: x.date, time: x.time || '', type: x.type, amount: x.amount, note: x.note || '', by: x.by || '', rem });
     });
   }
   return { company: db.settings.company, currency: db.settings.currency, printed: today(),
@@ -457,7 +462,7 @@ function acctData(id, from, to) {
 function acctHTML(D) {
   const cur = esc(D.currency), k = (t, v, c) => `<div class="${c}"><small>${t}</small><b>${Number(v).toLocaleString('en-US')} ${cur}</b></div>`;
   const byMo = []; D.moves.forEach(x => { let g = byMo.find(g => g.mo === x.mo); if (!g) byMo.push(g = { mo: x.mo, label: x.label, list: [] }); g.list.push(x); });
-  const mv = byMo.map(g => `<tr><td colspan="5" style="background:#e6eeec;font-weight:700;text-align:right">${g.label}</td></tr>` + g.list.map(x => `<tr><td>${esc(x.date)}</td><td>${T[x.type]}</td><td class="${x.type === 'bonus' ? 'pos' : 'neg'}">${an(x.amount)}</td><td class="${x.rem < 0 ? 'neg' : ''}">${x.rem ? Number(x.rem).toLocaleString('en-US') : '<span class="mut">0</span>'}</td><td style="text-align:right">${esc(x.note) || '<span class="mut">–</span>'}</td></tr>`).join('')).join('');
+  const mv = byMo.map(g => `<tr><td colspan="5" style="background:#e6eeec;font-weight:700;text-align:right">${g.label}</td></tr>` + g.list.map(x => `<tr><td>${esc(x.date + (x.time ? ' ' + x.time : ''))}</td><td>${T[x.type]}</td><td class="${x.type === 'bonus' ? 'pos' : 'neg'}">${an(x.amount)}</td><td class="${x.rem < 0 ? 'neg' : ''}">${x.rem ? Number(x.rem).toLocaleString('en-US') : '<span class="mut">0</span>'}</td><td style="text-align:right">${esc(x.note) || '<span class="mut">–</span>'}</td></tr>`).join('')).join('');
   return `<div class="an"><div class="an-head"><div><small>${esc(D.company)}</small><h1>كشف حساب موظف</h1></div><div class="an-year" style="font-size:22px;line-height:1.5;text-align:left">${esc(D.emp.name)}<small>تاريخ الإصدار ${D.printed}</small></div></div>
   <div class="an-chips" style="margin-bottom:14px">${D.emp.job ? `<i>الوظيفة: <b>${esc(D.emp.job)}</b></i>` : ''}<i>الراتب الشهري: <b>${Number(D.emp.salary).toLocaleString('en-US')}</b></i>${D.emp.start ? `<i>باشر العمل: <b><bdi dir="ltr">${esc(D.emp.start)}</bdi></b></i>` : ''}<i>الفترة: <b>${monthName(D.from)} — ${monthName(D.to)}</b></i></div>
   <div class="an-kpis" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px">${k('الدين في بداية الفترة', D.opening, 'b')}${k('إجمالي السحوبات', D.tot.w, 'r')}${k('إجمالي الخصومات', D.tot.d, 'r')}${k('إجمالي المكافآت', D.tot.b, 'g')}${k('إجمالي تسديد الدين', D.tot.r, 'g')}${k('الدين في نهاية الفترة', D.closing, 'b')}</div>
