@@ -12,5 +12,6 @@ contextBridge.exposeInMainWorld('api', {
   licStatus: () => ipcRenderer.invoke('licStatus'),
   licActivate: c => ipcRenderer.invoke('licActivate', c),
   annualXlsx: d => ipcRenderer.invoke('annualXlsx', d),
-  annualPdf: (h, n) => ipcRenderer.invoke('annualPdf', h, n)
+  annualPdf: (h, n) => ipcRenderer.invoke('annualPdf', h, n),
+  openWa: u => ipcRenderer.invoke('openWa', u)
 });

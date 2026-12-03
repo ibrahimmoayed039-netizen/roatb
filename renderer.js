@@ -94,7 +94,6 @@ function notice(msg, ask) {
     const done = v => { d.remove(); res(v); };
     d.querySelector('#y').onclick = () => done(true);
     const n = d.querySelector('#n'); if (n) n.onclick = () => done(false);
-    d.addEventListener('keydown', e => { if (e.key === 'Escape') done(false); });
     d.querySelector('#y').focus();
   });
 }
@@ -320,10 +319,10 @@ function viewDash() {
 const empList = () => db.employees.filter(e => !fq || (e.name + ' ' + (e.job || '')).includes(fq));
 function viewEmps() {
   return `<h1>الموظفون</h1><p class="sub">بيانات الموظفين ورواتبهم الأساسية</p>
-  <div class="bar">${can('editEmp') ? `<button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button>` : ''}<input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;pages.emps=1;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
+  <div class="bar">${can('editEmp') ? `<button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button>` : ''}${can('acct') ? `<button class="btn brass" onclick="waAll()">إرسال الكشف للجميع (واتساب)</button>` : ''}<input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;pages.emps=1;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
   <div class="box"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الهاتف</th><th>الراتب</th><th>صافي المستحق</th><th>الدين المتبقي</th><th>الحالة</th><th></th></tr>
   ${paged('emps', empList()).map(e => `<tr><td><b>${esc(e.name)}</b>${e.start ? `<br><small style="color:var(--mut)">باشر: <bdi dir="ltr">${esc(e.start)}</bdi></small>` : ''}</td><td>${esc(e.job)}</td><td>${esc(e.phone)}</td><td>${fmt(salAt(e, month))}</td><td><b class="pos">${fmt(stats(e).net)}</b></td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
-  <td>${e.active === false || !can('addMove') ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}${can('payroll') ? `<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> ` : ''}${can('acct') ? `<button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> ` : ''}${can('editEmp') ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> ` : ''}${can('delEmp') ? `<button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
+  <td>${e.active === false || !can('addMove') ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}${can('payroll') ? `<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> ` : ''}${can('acct') ? `<button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> <button class="btn alt sm" onclick="waAll(${e.id})">واتساب</button> ` : ''}${can('editEmp') ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> ` : ''}${can('delEmp') ? `<button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
 }
 function viewMoves() {
   const rows = db.moves.filter(m => m.date.startsWith(month) && (!fEmp || m.emp == fEmp) && (!fType || m.type === fType)).sort((a, b) => byDT(b, a));
@@ -535,9 +534,10 @@ function viewAcct() {
   return `<div class="bar noprint"><label>الموظف</label><select onchange="aEmp=+this.value;render()">${db.employees.map(e => `<option value="${e.id}" ${e.id === aEmp ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
   <label>من شهر</label><input type="month" value="${aFrom}" onchange="aFrom=this.value||aFrom;render()">
   <label>إلى شهر</label><input type="month" value="${aTo}" onchange="aTo=this.value||aTo;render()"><span class="sp"></span>
-  <button class="btn brass" onclick="acctPrint()">طباعة</button><button class="btn" onclick="acctPdf()">تصدير PDF</button></div>
+  <button class="btn brass" onclick="acctPrint()">طباعة</button><button class="btn" onclick="acctPdf()">تصدير PDF</button><button class="btn alt" onclick="aWa()">إرسال واتساب</button></div>
   ${acctHTML(acctData(aEmp, aFrom, aTo))}`;
 }
+function aWa() { wFrom = aFrom; wTo = aTo; waAll(aEmp); }
 function acctPrint() { window.print(); api.refocus(); }
 async function acctPdf() {
   const D = acctData(aEmp, aFrom, aTo); if (!D) return;
@@ -546,6 +546,59 @@ async function acctPdf() {
   if (r === true) notice('تم حفظ ملف PDF.'); else if (r && r.error) notice('تعذر إنشاء الملف: ' + r.error);
 }
 function acctOpen(id) { aEmp = id; aFrom = month.slice(0, 4) + '-01'; aTo = month; tab = 'acct'; render(); }
+
+/* ---------- إرسال كشف الحساب عبر واتساب (رمز العراق +964) ---------- */
+/* يحوّل الرقم إلى الصيغة الدولية: 07701234567 / 7701234567 / 009647701234567 / +964 770 123 4567 → 9647701234567. غير ذلك (غير عراقي) يُقبل فقط إذا كُتب بـ + أو 00 */
+function waPhone(p) {
+  let d = String(p || '').replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g, c => '۰۱۲۳۴۵۶۷۸۹'.indexOf(c));
+  const intl = /^\s*(\+|00)/.test(d); d = d.replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('9640')) d = '964' + d.slice(4);
+  if (d.startsWith('964')) return /^9647\d{9}$/.test(d) ? d : null;
+  if (/^07\d{9}$/.test(d)) return '964' + d.slice(1);
+  if (/^7\d{9}$/.test(d)) return '964' + d;
+  return intl && d.length >= 9 && d.length <= 15 ? d : null;
+}
+function waText(D) {
+  const N = v => Number(v).toLocaleString('en-US'), c = D.currency;
+  const L = ['*' + D.company + '*', '*كشف حساب موظف*', '', 'الموظف: ' + D.emp.name, 'الفترة: ' + monthName(D.from) + ' إلى ' + monthName(D.to), '', 'الدين في بداية الفترة: ' + N(D.opening) + ' ' + c, ''];
+  D.rows.forEach(r => L.push('▪ ' + r.label + ': الراتب ' + N(r.sal) + (r.b ? ' | مكافآت ' + N(r.b) : '') + (r.w ? ' | سحوبات ' + N(r.w) : '') + (r.d ? ' | خصومات ' + N(r.d) : '') + (r.r ? ' | تسديد دين ' + N(r.r) : '') + ' | الصافي ' + N(r.net) + (r.debt ? ' | الدين ' + N(r.debt) : '')));
+  if (!D.rows.length) L.push('لا توجد أشهر عمل في هذه الفترة.');
+  L.push('', 'إجمالي السحوبات: ' + N(D.tot.w) + ' ' + c);
+  if (D.tot.d) L.push('إجمالي الخصومات: ' + N(D.tot.d) + ' ' + c);
+  if (D.tot.b) L.push('إجمالي المكافآت: ' + N(D.tot.b) + ' ' + c);
+  if (D.tot.r) L.push('إجمالي تسديد الدين: ' + N(D.tot.r) + ' ' + c);
+  L.push('*الدين في نهاية الفترة: ' + N(D.closing) + ' ' + c + '*', '', 'للاستفسار يرجى مراجعة المحاسب.');
+  return L.join('\n');
+}
+/* يفتح محادثة الموظف في واتساب والنص جاهز. إن كان الكشف طويلاً (حد طول الرابط) تُفتح المحادثة ويُنسخ النص لتلصقه */
+async function waSend(id, from, to) {
+  if (!can('acct')) return denied();
+  const D = acctData(id, from, to); if (!D) return false;
+  const ph = waPhone(D.emp.phone);
+  if (!ph) { await notice('رقم هاتف «' + D.emp.name + '» غير مسجل أو غير صالح. عدّله من تبويب «الموظفون» (مثال: 07701234567).'); return false; }
+  const txt = waText(D), url = 'https://wa.me/' + ph + '?text=' + encodeURIComponent(txt), long = url.length > 1900;
+  if (long) { try { await navigator.clipboard.writeText(txt); } catch (e) {} }
+  const ok = await api.openWa(long ? 'https://wa.me/' + ph : url);
+  if (!ok) { await notice('تعذر فتح واتساب. تأكد من تثبيت واتساب أو فتح واتساب ويب في المتصفح.'); return false; }
+  if (long) await notice('الكشف طويل: فُتحت المحادثة ونُسخ نص الكشف. الصقه في المحادثة (Ctrl+V) ثم اضغط إرسال.');
+  return true;
+}
+let wFrom = '', wTo = '';
+function waAll(id) {
+  if (!can('acct')) return denied();
+  if (!wTo) wTo = month; if (!wFrom) wFrom = month.slice(0, 4) + '-01';
+  const m = $('#modal'), list = db.employees.filter(e => e.active !== false && worked(e, wTo) && (!id || e.id === id));
+  m.innerHTML = `<div class="dlg" style="width:640px"><h2>إرسال كشف الحساب عبر واتساب</h2><p class="sub" style="margin:0 0 10px">يُفتح واتساب لكل موظف والكشف مكتوب جاهزاً، وتضغط إرسال فيه. الأرقام العراقية تُحوَّل تلقائياً إلى +964.</p>
+  <div class="bar"><label>من شهر</label><input type="month" id="wf" value="${wFrom}"><label>إلى شهر</label><input type="month" id="wt" value="${wTo}"></div>
+  <div style="max-height:46vh;overflow:auto"><table><tr><th>الموظف</th><th>رقم واتساب</th><th></th></tr>${list.map(e => { const p = waPhone(e.phone); return `<tr><td><b>${esc(e.name)}</b></td><td dir="ltr" style="text-align:right">${p ? '+' + p : '<span class="neg">غير مسجل / غير صالح</span>'}</td><td>${p ? `<button class="btn sm" onclick="waGo(${e.id},this)">إرسال</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="3" class="empty">لا يوجد موظفون</td></tr>'}</table></div>
+  <div class="act"><button class="btn alt" id="no">إغلاق</button></div></div>`;
+  m.classList.add('on'); $('#no').onclick = () => m.classList.remove('on');
+}
+async function waGo(id, btn) {
+  wFrom = $('#wf').value || wFrom; wTo = $('#wt').value || wTo;
+  if (await waSend(id, wFrom, wTo) && btn) { btn.textContent = 'تم الفتح ✓'; btn.classList.add('alt'); }
+}
 
 /* ---------- حول البرنامج ---------- */
 function viewAbout() {
@@ -746,4 +799,12 @@ function render() {
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
 $('#month').value = month;
 $('#month').onchange = e => { if (e.target.value) { month = e.target.value; resetPages(); render(); } };
+/* زر Esc يغلق النافذة العلوية: نوافذ التنبيه/التأكيد (إلغاء إن وُجد وإلا موافق) ثم النافذة الرئيسية. لا يغلق شاشة القفل/الدخول */
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || document.querySelector('.lock')) return;
+  const dyn = [...document.body.children].filter(x => x.classList.contains('modal') && x.classList.contains('on') && x.id !== 'modal').pop();
+  if (dyn) { e.preventDefault(); (dyn.querySelector('#n') || dyn.querySelector('#y')).click(); return; }
+  const m = $('#modal');
+  if (m && m.classList.contains('on')) { e.preventDefault(); const b = m.querySelector('#no, #cl'); if (b) b.click(); else m.classList.remove('on'); api.refocus(); }
+});
 (async () => { const d = await api.load(); if (d) db = normDb(d); try { lic = await api.licStatus(); } catch (e) {} render(); if (usersOn()) loginScreen(); else lockScreen(); })();

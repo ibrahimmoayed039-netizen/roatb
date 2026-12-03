@@ -125,6 +125,12 @@ ipcMain.handle('annualPdf', async (e, html, name) => {
   finally { if (w) w.destroy(); try { fs.unlinkSync(tmp); } catch (x) {} }
 });
 
+/* ---------- فتح محادثة واتساب (روابط wa.me فقط) ---------- */
+ipcMain.handle('openWa', async (e, url) => {
+  if (typeof url !== 'string' || !/^https:\/\/wa\.me\/\d{8,15}(\?text=[^\s]*)?$/.test(url)) return false;
+  try { await shell.openExternal(url); return true; } catch (err) { return false; }
+});
+
 /* ---------- التفعيل ---------- */
 const licFile = () => path.join(app.getPath('userData'), 'license.json');
 ipcMain.handle('licStatus', () => require('./license').status(licFile()));
