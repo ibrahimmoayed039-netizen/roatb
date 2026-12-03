@@ -109,3 +109,8 @@ PROJECT_NOTES.md              (هذا الملف)
 - صور المعالج في مجلد build/ (installerSidebar.bmp 164x314 و installerHeader.bmp 150x57)، والإعدادات في build.nsis داخل package.json.
 - البيانات (data.json والتفعيل) تبقى في مجلد المستخدم، فلا تُحذف عند التحديث أو إلغاء التنصيب (deleteAppDataOnUninstall: false).
 - لتغيير الإصدار عدّل version في package.json (يظهر في اسم الملف).
+
+## إصلاح: فشل Excel في النسخة المثبتة
+- السبب: في النسخة المثبتة على ويندوز لم تُحمَّل بعض الملفات التابعة لمكتبة exceljs (ظهر الخطأ عبر unzipper ثم binary)، فتعطلت ميزات Excel (القالب، الاستيراد، التصدير السنوي).
+- الحل: تضمين المكتبة كاملة في ملف واحد vendor/exceljs.js (يعتمد على مكتبات Node المدمجة فقط)، فلا يحتاج البرنامج أي node_modules عند التشغيل.
+- exceljs و esbuild صارا في devDependencies فقط. لإعادة توليد الملف عند ترقية المكتبة: npm install ثم npm run bundle:xlsx

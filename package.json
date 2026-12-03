@@ -5,11 +5,14 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win nsis portable --publish never"
+    "build": "electron-builder --win nsis portable --publish never",
+    "bundle:xlsx": "node -e \"require('fs').writeFileSync('vendor/entry.tmp.js',\\\"module.exports=require('exceljs');\\\")\" && esbuild vendor/entry.tmp.js --bundle --platform=node --target=node20 --minify --legal-comments=none --outfile=vendor/exceljs.js && node -e \"require('fs').unlinkSync('vendor/entry.tmp.js')\""
   },
   "devDependencies": {
     "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "exceljs": "^4.4.0",
+    "esbuild": "^0.24.0"
   },
   "build": {
     "appId": "com.ibrahim.employeesalaries",
@@ -25,7 +28,8 @@
       "renderer.js",
       "annual-xlsx.js",
       "icon.png",
-      "license.js"
+      "license.js",
+      "vendor/exceljs.js"
     ],
     "win": {
       "target": [
@@ -59,9 +63,6 @@
     "portable": {
       "artifactName": "EmployeeSalaries-Portable-${version}.${ext}"
     }
-  },
-  "dependencies": {
-    "exceljs": "^4.4.0"
   },
   "author": {
     "name": "المهندس إبراهيم مؤيد عطارباشي"

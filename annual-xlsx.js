@@ -1,5 +1,5 @@
 /* بناء ملف Excel للكشف السنوي: ورقة ملخص + ورقة لكل موظف */
-const ExcelJS = require('exceljs');
+const ExcelJS = require('./vendor/exceljs.js');
 const INK = 'FF12312F', BRASS = 'FFB8862B', SOFT = 'FFF4F7F6', TOT = 'FFE6EEEC', MUT = 'FF62807C', RED = 'FFB23A48', GREEN = 'FF2F7D5B';
 const thin = { style: 'thin', color: { argb: 'FFD5DEDC' } };
 const BORDER = { top: thin, left: thin, bottom: thin, right: thin };

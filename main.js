@@ -46,7 +46,7 @@ ipcMain.handle('importExcel', async () => {
   const r = await dialog.showOpenDialog(win, { filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'csv'] }], properties: ['openFile'] }); refocus();
   if (r.canceled) return null;
   try {
-    const ExcelJS = require('exceljs'), f = r.filePaths[0], wb = new ExcelJS.Workbook();
+    const ExcelJS = require('./vendor/exceljs.js'), f = r.filePaths[0], wb = new ExcelJS.Workbook();
     if (/\.csv$/i.test(f)) await wb.csv.readFile(f); else await wb.xlsx.readFile(f);
     const ws = wb.worksheets[0], rows = [];
     if (!ws) return { error: 'الملف لا يحتوي على أي ورقة.' };
@@ -58,7 +58,7 @@ ipcMain.handle('excelTemplate', async () => {
   const r = await dialog.showSaveDialog(win, { defaultPath: 'قالب-استيراد-الموظفين.xlsx', filters: [{ name: 'Excel', extensions: ['xlsx'] }] }); refocus();
   if (r.canceled || !r.filePath) return false;
   try {
-    const ExcelJS = require('exceljs'), wb = new ExcelJS.Workbook();
+    const ExcelJS = require('./vendor/exceljs.js'), wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('الموظفون', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] });
     ws.columns = [{ header: 'الاسم', width: 28 }, { header: 'الوظيفة', width: 22 }, { header: 'الراتب', width: 16 }, { header: 'الهاتف', width: 18, style: { numFmt: '@' } }, { header: 'دين سابق', width: 14 }, { header: 'القسط الشهري', width: 16 }, { header: 'تاريخ المباشرة', width: 18, style: { numFmt: 'yyyy-mm-dd' } }];
     ws.getRow(1).height = 24;
