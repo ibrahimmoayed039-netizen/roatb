@@ -8,7 +8,9 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const fmt = n => (Number(n) || 0).toLocaleString('en-US') + ' ' + esc(db.settings.currency);
 const T = { withdraw: 'سحب', deduct: 'خصم', bonus: 'مكافأة', repay: 'تسديد دين' };
 const emp = id => db.employees.find(e => e.id === id);
-const active = () => db.employees.filter(e => e.active !== false);
+const startMo = e => (e.start || '').slice(0, 7);
+const worked = (e, mo) => !startMo(e) || mo >= startMo(e); /* لا راتب قبل شهر المباشرة */
+const active = () => db.employees.filter(e => e.active !== false && worked(e, month));
 const save = () => api.save(db);
 const monthName = m => new Date(m + '-01').toLocaleDateString('ar', { month: 'long', year: 'numeric' });
 
@@ -18,11 +20,11 @@ function mstat(e, mo) {
   const m = db.moves.filter(x => x.emp === e.id && x.date.startsWith(mo));
   const s = t => m.filter(x => x.type === t).reduce((a, x) => a + x.amount, 0);
   const w = s('withdraw'), d = s('deduct'), b = s('bonus'), r = s('repay');
-  return { w, d, b, r, net: e.salary + b - w - d - r, n: m.filter(x => x.type === 'withdraw').length };
+  return { w, d, b, r, net: (worked(e, mo) ? e.salary : 0) + b - w - d - r, n: m.filter(x => x.type === 'withdraw').length };
 }
 /* الدين المتبقي = الدين السابق + ما زاد من السحوبات عن الراتب (يُرحَّل للشهر التالي) − التسديدات */
 function stats(e) {
-  const since = e.since || month;
+  const since0 = e.since || month, since = startMo(e) > since0 ? startMo(e) : since0;
   let debt = 0;
   if (month >= since) {
     debt = e.debt0 || 0;
@@ -73,11 +75,12 @@ function empForm(id) {
     { k: 'salary', l: 'الراتب الشهري', t: 'number', v: e.salary }, { k: 'phone', l: 'رقم الهاتف', v: e.phone },
     { k: 'debt0', l: 'دين سابق على الموظف (إن وجد)', t: 'number', v: e.debt0 },
     { k: 'inst', l: 'القسط الشهري المتفق عليه لتسديد الدين', t: 'number', v: e.inst },
+    { k: 'start', l: 'تاريخ مباشرة العمل (يُحسب الراتب من شهر المباشرة)', t: 'date', v: id ? (e.start || '') : (new Date().toISOString().slice(0, 7) === month ? new Date().toISOString().slice(0, 10) : month + '-01') },
     { k: 'since', l: 'الدين محسوب اعتباراً من شهر', t: 'month', v: e.since || month },
     { k: 'active', l: 'الحالة', v: e.active === false ? '0' : '1', opts: [['1', 'يعمل حالياً'], ['0', 'متوقف']] }
   ], v => {
     if (!v.name || !(+v.salary >= 0) || v.salary === '') { notice('أدخل اسم الموظف وراتبه'); return false; }
-    const o = { name: v.name, job: v.job, salary: +v.salary, phone: v.phone, active: v.active === '1', debt0: +v.debt0 || 0, inst: +v.inst || 0, since: v.since || month };
+    const o = { name: v.name, job: v.job, salary: +v.salary, phone: v.phone, active: v.active === '1', debt0: +v.debt0 || 0, inst: +v.inst || 0, since: v.since || month, start: v.start || '' };
     if (!id && !canAdd(1)) { notice(trialMsg()); return false; }
     if (id) Object.assign(e, o); else db.employees.push({ id: db.seq++, ...o });
     save(); render();
@@ -85,22 +88,35 @@ function empForm(id) {
 }
 /* ---------- استيراد الموظفين من Excel ---------- */
 let impRows = [];
+async function excelTpl() {
+  try {
+    const r = await api.excelTemplate();
+    if (r === true) notice('تم حفظ القالب وفتح مكانه. املأ الأسماء ثم اضغط «استيراد من Excel».');
+    else if (r && r.error) notice('تعذر إنشاء القالب: ' + r.error + '. جرّب الحفظ في مجلد آخر مثل المستندات أو سطح المكتب.');
+  } catch (e) { notice('تعذر إنشاء القالب: ' + (e.message || e)); }
+}
 const num = v => { if (typeof v === 'number') return v; const s = String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,،\s]/g, ''); return s === '' ? 0 : Number(s); };
-const HEAD = [['inst', ['قسط', 'inst']], ['debt0', ['دين', 'debt']], ['salary', ['راتب', 'salary']], ['phone', ['هاتف', 'جوال', 'موبايل', 'phone']], ['job', ['وظيف', 'مهنة', 'job']], ['name', ['اسم', 'name']]];
+const HEAD = [['start', ['مباشر', 'تعيين', 'بدء', 'بداية', 'start']], ['inst', ['قسط', 'inst']], ['debt0', ['دين', 'debt']], ['salary', ['راتب', 'salary']], ['phone', ['هاتف', 'جوال', 'موبايل', 'phone']], ['job', ['وظيف', 'مهنة', 'job']], ['name', ['اسم', 'name']]];
+function parseStart(v) {
+  const s = String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim(), p = n => String(n).padStart(2, '0');
+  let m = s.match(/^(\d{4})[-\/.](\d{1,2})(?:[-\/.](\d{1,2}))?/); if (m) return m[1] + '-' + p(m[2]) + '-' + p(m[3] || 1);
+  m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/); if (m) return m[3] + '-' + p(m[2]) + '-' + p(m[1]);
+  return '';
+}
 async function importEmps() {
   const r = await api.importExcel(); if (!r) return;
   if (r.error) { notice('تعذرت قراءة الملف: ' + r.error); return; }
   let rows = r.rows.filter(a => a.some(c => String(c).trim() !== ''));
-  let map = { name: 0, job: 1, salary: 2, phone: 3, debt0: 4, inst: 5 };
+  let map = { name: 0, job: 1, salary: 2, phone: 3, debt0: 4, inst: 5, start: 6 };
   if (rows.length) { // اكتشاف صف العناوين
     const m = {}; rows[0].forEach((c, i) => { const t = String(c).trim().toLowerCase(); const h = HEAD.find(([k, ws]) => !(k in m) && ws.some(w => t.includes(w))); if (h) m[h[0]] = i; });
-    if ('name' in m) { map = { name: -1, job: -1, salary: -1, phone: -1, debt0: -1, inst: -1, ...m }; rows = rows.slice(1); }
+    if ('name' in m) { map = { name: -1, job: -1, salary: -1, phone: -1, debt0: -1, inst: -1, start: -1, ...m }; rows = rows.slice(1); }
   }
   const seen = new Set(db.employees.map(e => e.name.trim()));
   impRows = rows.map(a => {
     const g = k => map[k] >= 0 ? a[map[k]] : '';
     let phone = String(g('phone') ?? '').trim(); if (/^7\d{9}$/.test(phone)) phone = '0' + phone;
-    const o = { name: String(g('name')).trim(), job: String(g('job')).trim(), salary: num(g('salary')), phone, debt0: num(g('debt0')), inst: num(g('inst')) };
+    const o = { name: String(g('name')).trim(), job: String(g('job')).trim(), salary: num(g('salary')), phone, debt0: num(g('debt0')), inst: num(g('inst')), start: parseStart(g('start')) };
     let st = 'ok';
     if (!o.name) st = 'err:الاسم فارغ'; else if (isNaN(o.salary) || isNaN(o.debt0) || isNaN(o.inst) || o.salary < 0) st = 'err:رقم غير صحيح';
     else if (seen.has(o.name)) st = 'dup'; else seen.add(o.name);
@@ -112,8 +128,8 @@ async function importEmps() {
   const m = $('#modal');
   m.innerHTML = `<div class="dlg" style="width:780px;max-width:94vw"><h2>معاينة الاستيراد</h2>
   <p class="sub">جديد: <b>${ok}</b> — موجود مسبقاً: <b>${dup}</b> — به خطأ: <b>${er}</b></p>
-  <div style="max-height:46vh;overflow:auto"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الراتب</th><th>الهاتف</th><th>الدين</th><th>الحالة</th></tr>
-  ${impRows.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.job)}</td><td>${fmt(x.salary)}</td><td>${esc(x.phone)}</td><td>${fmt(x.debt0)}</td><td>${lab(x)}</td></tr>`).join('')}</table></div>
+  <div style="max-height:46vh;overflow:auto"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الراتب</th><th>الهاتف</th><th>الدين</th><th>المباشرة</th><th>الحالة</th></tr>
+  ${impRows.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.job)}</td><td>${fmt(x.salary)}</td><td>${esc(x.phone)}</td><td>${fmt(x.debt0)}</td><td>${esc(x.start)}</td><td>${lab(x)}</td></tr>`).join('')}</table></div>
   ${dup ? `<label>الموظفون الموجودون مسبقاً (بنفس الاسم)</label><select id="f_dupmode"><option value="skip">تجاهلهم</option><option value="update">تحديث بياناتهم</option></select>` : ''}
   <div class="act"><button class="btn" id="ok">استيراد</button><button class="btn alt" id="no">إلغاء</button></div></div>`;
   m.classList.add('on');
@@ -122,7 +138,8 @@ async function importEmps() {
     if (!canAdd(ok)) { notice(trialMsg() + ' (تحاول إضافة ' + ok + ' موظف)'); return; }
     const upd = $('#f_dupmode') && $('#f_dupmode').value === 'update'; let a = 0, u = 0;
     impRows.forEach(x => {
-      const o = { name: x.name, job: x.job, salary: x.salary, phone: x.phone, debt0: x.debt0, inst: x.inst };
+      const o = { name: x.name, job: x.job, salary: x.salary, phone: x.phone, debt0: x.debt0, inst: x.inst, start: x.start };
+      if (!o.start) delete o.start;
       if (x.st === 'ok') { db.employees.push({ id: db.seq++, ...o, active: true, since: month }); a++; }
       else if (x.st === 'dup' && upd) { const e = db.employees.find(e => e.name.trim() === x.name); if (e) { Object.assign(e, o); u++; } }
     });
@@ -209,9 +226,9 @@ function viewDash() {
 }
 function viewEmps() {
   return `<h1>الموظفون</h1><p class="sub">بيانات الموظفين ورواتبهم الأساسية</p>
-  <div class="bar"><button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="api.excelTemplate().then(ok=>ok&&notice('تم حفظ القالب. املأه ثم استورده.'))">قالب Excel</button><input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
+  <div class="bar"><button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button><input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
   <div class="box"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الهاتف</th><th>الراتب</th><th>الدين المتبقي</th><th>الحالة</th><th></th></tr>
-  ${db.employees.filter(e => !fq || (e.name + ' ' + (e.job || '')).includes(fq)).map(e => `<tr><td><b>${esc(e.name)}</b></td><td>${esc(e.job)}</td><td>${esc(e.phone)}</td><td>${fmt(e.salary)}</td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
+  ${db.employees.filter(e => !fq || (e.name + ' ' + (e.job || '')).includes(fq)).map(e => `<tr><td><b>${esc(e.name)}</b>${e.start ? `<br><small style="color:var(--mut)">باشر: <bdi dir="ltr">${esc(e.start)}</bdi></small>` : ''}</td><td>${esc(e.job)}</td><td>${esc(e.phone)}</td><td>${fmt(e.salary)}</td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
   <td><button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> <button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> <button class="btn del sm" onclick="delEmp(${e.id})">حذف</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>`;
 }
 function viewMoves() {
@@ -268,7 +285,10 @@ const ANCSS = `.an{--ink:#12312f;--ink2:#1d4a46;--brass:#b8862b;--red:#b23a48;--
 .an-ch b{font-size:15px}.an-ch span{color:var(--mut);font-size:12px;margin-right:8px}
 .an-chips{display:flex;gap:8px}.an-chips i{font-style:normal;background:#fff;border:1px solid var(--line);border-radius:20px;padding:3px 11px;font-size:12px}
 .an-card .an-t{border:0}
-.an-foot{color:var(--mut);font-size:11px;margin-top:14px;text-align:center}`;
+.an-foot{color:var(--mut);font-size:11px;margin-top:14px;text-align:center}
+.an-click{cursor:pointer}.an-click:hover td{background:#e3eeeb!important}
+.an-hint{color:var(--mut);font-size:12px;margin:-2px 2px 8px}
+.dlg.an .an-h{margin-top:18px}`;
 const PDFCSS = `body{margin:0;background:#fff}.an-h.pb{break-before:page;page-break-before:always}.an-card{margin-bottom:14px}`;
 { const st = document.createElement('style'); st.textContent = ANCSS; document.head.appendChild(st); }
 
@@ -277,45 +297,58 @@ function annualData(y) {
   const cur = new Date().toISOString().slice(0, 7);
   const months = Array.from({ length: 12 }, (_, i) => y + '-' + String(i + 1).padStart(2, '0'));
   const hasMoves = (e, mo) => db.moves.some(m => m.emp === e.id && m.date.startsWith(mo));
-  const list = db.employees.filter(e => e.active !== false || hasMoves(e, y + '-'));
+  const list = db.employees.filter(e => (!startMo(e) || startMo(e) <= y + '-12') && (e.active !== false || hasMoves(e, y + '-')));
   const Z = () => ({ sal: 0, b: 0, w: 0, d: 0, r: 0, net: 0 }), all = Z();
   const emps = list.map(e => {
     const tot = Z();
     const rows = months.map(mo => {
       const label = new Date(mo + '-01').toLocaleDateString('ar', { month: 'long' });
-      if (mo > cur || (e.active === false && !hasMoves(e, mo))) return { mo, label, empty: true };
+      if (mo > cur || !worked(e, mo) || (e.active === false && !hasMoves(e, mo))) return { mo, label, empty: true };
       const s = statsAt(e, mo), r = { mo, label, sal: e.salary, b: s.b, w: s.w, d: s.d, r: s.r, net: s.net, debt: s.debt };
       ['sal', 'b', 'w', 'd', 'r', 'net'].forEach(k => { tot[k] += r[k]; all[k] += r[k]; });
       return r;
     });
     const lastMo = months[11] <= cur ? months[11] : (months[0] > cur ? null : cur);
-    return { name: e.name, job: e.job || '', salary: e.salary, rows, tot, debt: lastMo ? statsAt(e, lastMo).debt : 0 };
+    return { id: e.id, name: e.name, job: e.job || '', salary: e.salary, start: e.start || '', rows, tot, debt: lastMo && worked(e, lastMo) ? statsAt(e, lastMo).debt : 0 };
   });
   return { year: y, company: db.settings.company, currency: db.settings.currency, printed: new Date().toISOString().slice(0, 10), emps, tot: all, debt: emps.reduce((a, e) => a + e.debt, 0) };
 }
 const an = n => n ? Number(n).toLocaleString('en-US') : '<span class="mut">–</span>';
+const anTable = e => `<table class="an-t"><thead><tr><th>الشهر</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>الصافي المستحق</th><th>الدين المتبقي</th></tr></thead><tbody>
+    ${e.rows.map(r => r.empty ? `<tr><td>${r.label}</td>${'<td class="mut">–</td>'.repeat(7)}</tr>` : `<tr><td>${r.label}</td><td>${an(r.sal)}</td><td>${an(r.b)}</td><td class="neg">${an(r.w)}</td><td>${an(r.d)}</td><td>${an(r.r)}</td><td class="pos">${an(r.net)}</td><td class="${r.debt ? 'neg' : ''}">${an(r.debt)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td>الإجمالي</td><td>${an(e.tot.sal)}</td><td>${an(e.tot.b)}</td><td class="neg">${an(e.tot.w)}</td><td>${an(e.tot.d)}</td><td>${an(e.tot.r)}</td><td class="pos">${an(e.tot.net)}</td><td class="${e.debt ? 'neg' : ''}">${an(e.debt)}</td></tr></tfoot></table>`;
+const anChips = e => `<div class="an-chips">${e.start ? `<i>باشر العمل: <b><bdi dir="ltr">${esc(e.start)}</bdi></b></i>` : ''}<i>الراتب الشهري: <b>${Number(e.salary).toLocaleString('en-US')}</b></i><i>الدين المتبقي: <b class="${e.debt ? 'neg' : ''}">${Number(e.debt).toLocaleString('en-US')}</b></i></div>`;
 function annualHTML(D, pdf) {
   const cur = esc(D.currency), k = (t, v, c) => `<div class="${c}"><small>${t}</small><b>${Number(v).toLocaleString('en-US')} ${cur}</b></div>`;
-  const sumRows = D.emps.map(e => `<tr><td><b>${esc(e.name)}</b></td><td>${esc(e.job) || '<span class="mut">–</span>'}</td><td>${an(e.tot.sal)}</td><td>${an(e.tot.b)}</td><td class="neg">${an(e.tot.w)}</td><td>${an(e.tot.d)}</td><td>${an(e.tot.r)}</td><td class="pos">${an(e.tot.net)}</td><td class="${e.debt ? 'neg' : ''}">${an(e.debt)}</td></tr>`).join('');
-  const cards = D.emps.map(e => `<div class="an-card"><div class="an-ch"><div><b>${esc(e.name)}</b><span>${esc(e.job)}</span></div>
-    <div class="an-chips"><i>الراتب الشهري: <b>${Number(e.salary).toLocaleString('en-US')}</b></i><i>الدين المتبقي: <b class="${e.debt ? 'neg' : ''}">${Number(e.debt).toLocaleString('en-US')}</b></i></div></div>
-    <table class="an-t"><thead><tr><th>الشهر</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>الصافي المستحق</th><th>الدين المتبقي</th></tr></thead><tbody>
-    ${e.rows.map(r => r.empty ? `<tr><td>${r.label}</td>${'<td class="mut">–</td>'.repeat(7)}</tr>` : `<tr><td>${r.label}</td><td>${an(r.sal)}</td><td>${an(r.b)}</td><td class="neg">${an(r.w)}</td><td>${an(r.d)}</td><td>${an(r.r)}</td><td class="pos">${an(r.net)}</td><td class="${r.debt ? 'neg' : ''}">${an(r.debt)}</td></tr>`).join('')}
-    </tbody><tfoot><tr><td>الإجمالي</td><td>${an(e.tot.sal)}</td><td>${an(e.tot.b)}</td><td class="neg">${an(e.tot.w)}</td><td>${an(e.tot.d)}</td><td>${an(e.tot.r)}</td><td class="pos">${an(e.tot.net)}</td><td class="${e.debt ? 'neg' : ''}">${an(e.debt)}</td></tr></tfoot></table></div>`).join('');
+  const sumRows = D.emps.map((e, i) => `<tr${pdf ? '' : ` class="an-click" onclick="annualDetail(${i})" title="اضغط لعرض السحوبات والتفاصيل"`}><td><b>${esc(e.name)}</b></td><td>${esc(e.job) || '<span class="mut">–</span>'}</td><td>${an(e.tot.sal)}</td><td>${an(e.tot.b)}</td><td class="neg">${an(e.tot.w)}</td><td>${an(e.tot.d)}</td><td>${an(e.tot.r)}</td><td class="pos">${an(e.tot.net)}</td><td class="${e.debt ? 'neg' : ''}">${an(e.debt)}</td></tr>`).join('');
+  const cards = pdf ? D.emps.map(e => `<div class="an-card"><div class="an-ch"><div><b>${esc(e.name)}</b><span>${esc(e.job)}</span></div>${anChips(e)}</div>${anTable(e)}</div>`).join('') : '';
   return `<div class="an"><div class="an-head"><div><small>${esc(D.company)}</small><h1>الكشف السنوي للرواتب</h1></div><div class="an-year">${D.year}<small>تاريخ الإصدار ${D.printed}</small></div></div>
   <div class="an-kpis">${k('إجمالي الرواتب', D.tot.sal, '')}${k('إجمالي السحوبات', D.tot.w, 'r')}${k('إجمالي الصافي المستحق', D.tot.net, 'g')}${k('الدين المتبقي', D.debt, 'b')}</div>
-  <h2 class="an-h">ملخص الموظفين<small>المبالغ بالـ ${cur}</small></h2>
+  <h2 class="an-h">ملخص الموظفين<small>المبالغ بالـ ${cur}</small></h2>${pdf ? '' : '<p class="an-hint">اضغط على أي موظف لعرض سحوباته وتفاصيله الشهرية.</p>'}
   <table class="an-t"><thead><tr><th>الموظف</th><th>الوظيفة</th><th>الراتب السنوي</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>الصافي المستحق</th><th>الدين المتبقي</th></tr></thead><tbody>${sumRows}</tbody>
   <tfoot><tr><td colspan="2">الإجمالي</td><td>${an(D.tot.sal)}</td><td>${an(D.tot.b)}</td><td class="neg">${an(D.tot.w)}</td><td>${an(D.tot.d)}</td><td>${an(D.tot.r)}</td><td class="pos">${an(D.tot.net)}</td><td class="${D.debt ? 'neg' : ''}">${an(D.debt)}</td></tr></tfoot></table>
-  <h2 class="an-h${pdf ? ' pb' : ''}">التفصيل الشهري لكل موظف<small>المبالغ بالـ ${cur}</small></h2>${cards}
-  <p class="an-foot">الصافي = الراتب + المكافآت − السحوبات − الخصومات − تسديد الدين. الأشهر القادمة لا تُحسب. الراتب المعروض هو الراتب الحالي لكل الأشهر.</p></div>`;
+  ${pdf ? `<h2 class="an-h pb">التفصيل الشهري لكل موظف<small>المبالغ بالـ ${cur}</small></h2>${cards}` : ''}
+  <p class="an-foot">الصافي = الراتب + المكافآت − السحوبات − الخصومات − تسديد الدين. الأشهر القادمة والأشهر السابقة لمباشرة الموظف لا تُحسب.</p></div>`;
 }
+let annualCache = null;
 function viewAnnual() {
   const ys = new Set(db.moves.map(m => m.date.slice(0, 4))); ys.add(String(new Date().getFullYear())); ys.add(yr);
-  const D = annualData(yr);
+  const D = annualCache = annualData(yr);
   return `<div class="bar noprint"><label>السنة</label><select id="yrs" onchange="yr=this.value;render()">${[...ys].sort().reverse().map(y => `<option ${y === yr ? 'selected' : ''}>${y}</option>`).join('')}</select><span class="sp"></span>
   <button class="btn brass" onclick="annualXlsx()">تصدير Excel</button><button class="btn" onclick="annualPdf()">تصدير PDF</button></div>
   ${D.emps.length ? annualHTML(D) : '<div class="box"><p class="empty">لا يوجد موظفون لعرض الكشف السنوي.</p></div>'}`;
+}
+function annualDetail(i) {
+  const D = annualCache, e = D.emps[i]; if (!e) return;
+  const ws = db.moves.filter(m => m.emp === e.id && m.type === 'withdraw' && m.date.startsWith(D.year + '-')).sort((a, b) => a.date.localeCompare(b.date));
+  const tw = ws.reduce((a, m) => a + m.amount, 0), m = $('#modal'), cur = esc(D.currency);
+  m.innerHTML = `<div class="dlg an" style="width:860px;max-width:94vw">
+    <div class="an-ch" style="border-radius:10px 10px 0 0;border:1px solid var(--line)"><div><b style="font-size:18px">${esc(e.name)}</b><span>${esc(e.job)}</span></div>${anChips(e)}</div>
+    <h3 class="an-h">سحوبات سنة <bdi dir="ltr">${D.year}</bdi><small>عدد السحوبات: ${ws.length} — الإجمالي: ${tw.toLocaleString('en-US')} ${cur}</small></h3>
+    ${ws.length ? `<table class="an-t"><thead><tr><th style="width:50px">#</th><th>التاريخ</th><th>المبلغ</th><th>الملاحظة</th></tr></thead><tbody>${ws.map((w, k) => `<tr><td>${k + 1}</td><td>${esc(w.date)}</td><td class="neg">${an(w.amount)}</td><td style="text-align:right">${esc(w.note) || '<span class="mut">–</span>'}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="2">الإجمالي</td><td class="neg">${an(tw)}</td><td></td></tr></tfoot></table>` : '<p class="empty">لا توجد سحوبات لهذا الموظف في هذه السنة.</p>'}
+    <h3 class="an-h">التفصيل الشهري<small>المبالغ بالـ ${cur}</small></h3>${anTable(e)}
+    <div class="act" style="display:flex;gap:10px;margin-top:16px"><button class="btn" id="cl">إغلاق</button></div></div>`;
+  m.classList.add('on'); $('#cl').onclick = () => m.classList.remove('on');
 }
 async function annualXlsx() {
   const r = await api.annualXlsx(annualData(yr));

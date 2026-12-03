@@ -83,7 +83,7 @@ async function buildAnnual(D, file) {
     let nm = e.name.replace(/[\\\/\?\*\[\]:]/g, ' ').trim().slice(0, 27) || 'موظف'; let u = nm, c = 2;
     while (used.has(u.toLowerCase())) u = nm + ' ' + (c++); used.add(u.toLowerCase());
     const rows = e.rows.map(r => { const a = r.empty ? [r.label, null, null, null, null, null, null, null] : [r.label, r.sal, r.b, r.w, r.d, r.r, r.net, r.debt]; if (r.empty) a.future = true; return a; });
-    addSheet(wb, u, `${e.name} — كشف ${D.year}`, `${e.job ? e.job + '   |   ' : ''}الراتب الشهري: ${Number(e.salary).toLocaleString('en-US')} ${D.currency}   |   المبالغ بالـ ${D.currency}`,
+    addSheet(wb, u, `${e.name} — كشف ${D.year}`, `${e.job ? e.job + '   |   ' : ''}${e.start ? 'باشر العمل: ' + e.start + '   |   ' : ''}الراتب الشهري: ${Number(e.salary).toLocaleString('en-US')} ${D.currency}   |   المبالغ بالـ ${D.currency}`,
       ['الشهر', 'الراتب', 'مكافآت', 'السحوبات', 'خصومات', 'تسديد دين', 'الصافي المستحق', 'الدين المتبقي'], rows,
       { widths: [16, 15, 14, 14, 14, 14, 17, 16], textCols: 1, redCols: [3, 7], netCol: 6, boldFirst: true, landscape: false, noSumCols: [7], debtTotal: e.debt });
   });

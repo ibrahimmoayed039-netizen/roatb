@@ -50,19 +50,26 @@ ipcMain.handle('importExcel', async () => {
     if (/\.csv$/i.test(f)) await wb.csv.readFile(f); else await wb.xlsx.readFile(f);
     const ws = wb.worksheets[0], rows = [];
     if (!ws) return { error: 'الملف لا يحتوي على أي ورقة.' };
-    ws.eachRow({ includeEmpty: false }, row => { const a = []; for (let i = 1; i <= Math.max(row.cellCount, 6); i++) a.push(cellVal(row.getCell(i).value)); rows.push(a); });
+    ws.eachRow({ includeEmpty: false }, row => { const a = []; for (let i = 1; i <= Math.max(row.cellCount, 7); i++) a.push(cellVal(row.getCell(i).value)); rows.push(a); });
     return { rows };
   } catch (e) { return { error: String(e.message || e) }; }
 });
 ipcMain.handle('excelTemplate', async () => {
-  const r = await dialog.showSaveDialog(win, { defaultPath: 'قالب-استيراد-الموظفين.xlsx' }); refocus();
-  if (r.canceled) return false;
-  const ExcelJS = require('exceljs'), wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('الموظفون', { views: [{ rightToLeft: true }] });
-  ws.columns = [{ header: 'الاسم', width: 26 }, { header: 'الوظيفة', width: 20 }, { header: 'الراتب', width: 14 }, { header: 'الهاتف', width: 18, style: { numFmt: '@' } }, { header: 'دين سابق', width: 14 }, { header: 'القسط الشهري', width: 16 }];
-  ws.getRow(1).font = { bold: true };
-  ws.addRow(['أحمد علي', 'محاسب', 750000, '07701234567', 0, 0]);
-  ws.addRow(['سارة حسن', 'سكرتيرة', 600000, '07801234567', 200000, 50000]);
-  await wb.xlsx.writeFile(r.filePath); return true;
+  const r = await dialog.showSaveDialog(win, { defaultPath: 'قالب-استيراد-الموظفين.xlsx', filters: [{ name: 'Excel', extensions: ['xlsx'] }] }); refocus();
+  if (r.canceled || !r.filePath) return false;
+  try {
+    const ExcelJS = require('exceljs'), wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('الموظفون', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] });
+    ws.columns = [{ header: 'الاسم', width: 28 }, { header: 'الوظيفة', width: 22 }, { header: 'الراتب', width: 16 }, { header: 'الهاتف', width: 18, style: { numFmt: '@' } }, { header: 'دين سابق', width: 14 }, { header: 'القسط الشهري', width: 16 }, { header: 'تاريخ المباشرة', width: 18, style: { numFmt: 'yyyy-mm-dd' } }];
+    ws.getRow(1).height = 24;
+    ws.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF12312F' } }; c.alignment = { horizontal: 'center', vertical: 'middle' }; });
+    const hp = wb.addWorksheet('تعليمات', { views: [{ rightToLeft: true, showGridLines: false }] });
+    hp.getColumn(1).width = 90;
+    ['طريقة الاستخدام:', '1) اكتب الموظفين في الورقة الأولى «الموظفون» تحت العناوين، موظف في كل سطر (لا تحذف صف العناوين).', '2) الاسم إلزامي. الباقي اختياري. الراتب والدين والقسط أرقام فقط، وتاريخ المباشرة بصيغة 2026-03-15 (لا يُحسب الراتب قبل شهر المباشرة، وإن تُرك فارغاً يُحسب من بداية السجل).', '3) في البرنامج اضغط «استيراد من Excel» واختر هذا الملف، ثم راجع المعاينة واضغط «استيراد».', '4) الموظف الذي اسمه موجود مسبقاً يُتجاهل أو يُحدَّث حسب اختيارك.', '', 'مثال لسطر: أحمد علي | محاسب | 750000 | 07701234567 | 0 | 0 | 2026-03-15'].forEach((t, i) => { const c = hp.getCell(i + 1, 1); c.value = t; c.alignment = { wrapText: true, vertical: 'middle' }; if (i === 0) c.font = { bold: true, size: 13 }; });
+    await wb.xlsx.writeFile(r.filePath);
+    shell.showItemInFolder(r.filePath);
+    return true;
+  } catch (err) { return { error: String(err.message || err) }; }
 });
 
 /* ---------- الكشف السنوي: تصدير Excel و PDF ---------- */
