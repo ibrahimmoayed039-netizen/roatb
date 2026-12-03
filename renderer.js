@@ -564,7 +564,7 @@ function waPhone(p) {
 function waText(D) {
   const N = v => Number(v).toLocaleString('en-US'), c = D.currency, LN = '------------------';
   /* نص عادي بلا رموز خاصة (مثل ▪) لأن بعض أجهزة الأندرويد تعرضها علامة ؟ */
-  const L = ['*' + D.company + '*', '*كشف حساب موظف*', LN, 'الموظف: ' + D.emp.name, 'الفترة: ' + monthName(D.from) + ' إلى ' + monthName(D.to), '', 'الدين في بداية الفترة: ' + N(D.opening) + ' ' + c];
+  const L = ['*' + D.company + '*', '*كشف حساب موظف*', LN, 'الموظف: ' + D.emp.name + (D.emp.job ? ' (' + D.emp.job + ')' : ''), 'الراتب الشهري: ' + N(D.emp.salary) + ' ' + c, 'الفترة: ' + monthName(D.from) + ' إلى ' + monthName(D.to), '', 'الدين في بداية الفترة: ' + N(D.opening) + ' ' + c];
   D.rows.forEach(r => {
     L.push('', '*' + r.label + '*', 'الراتب: ' + N(r.sal) + ' ' + c);
     if (r.b) L.push('المكافآت: ' + N(r.b) + ' ' + c);
@@ -574,14 +574,19 @@ function waText(D) {
     if (r.c) L.push('تسديد دين كاش: ' + N(r.c) + ' ' + c);
     L.push('الصافي المستحق: ' + N(r.net) + ' ' + c);
     if (r.debt) L.push('الدين المتبقي: ' + N(r.debt) + ' ' + c);
+    const ms = D.moves.filter(x => x.mo === r.mo);
+    if (ms.length) {
+      L.push('', 'تفاصيل الحركات:');
+      ms.forEach((x, i) => L.push((i + 1) + ') ' + x.date + (x.time ? ' ' + x.time : '') + ' - ' + T[x.type] + ': ' + (x.type === 'bonus' ? '+' : '-') + N(x.amount) + ' ' + c + (x.note ? ' (' + x.note + ')' : '') + (x.type === 'cash' ? '' : ' - المتبقي من الراتب: ' + N(x.rem) + ' ' + c)));
+    }
   });
   if (!D.rows.length) L.push('', 'لا توجد أشهر عمل في هذه الفترة.');
-  L.push('', LN, 'إجمالي السحوبات: ' + N(D.tot.w) + ' ' + c);
+  L.push('', LN, 'الملخص', 'عدد الحركات: ' + D.moves.length, 'إجمالي الرواتب: ' + N(D.tot.sal) + ' ' + c, 'إجمالي السحوبات: ' + N(D.tot.w) + ' ' + c);
   if (D.tot.d) L.push('إجمالي الخصومات: ' + N(D.tot.d) + ' ' + c);
   if (D.tot.b) L.push('إجمالي المكافآت: ' + N(D.tot.b) + ' ' + c);
   if (D.tot.r) L.push('إجمالي التسديد من الراتب: ' + N(D.tot.r) + ' ' + c);
   if (D.tot.c) L.push('إجمالي المدفوع كاش: ' + N(D.tot.c) + ' ' + c);
-  L.push('*الدين في نهاية الفترة: ' + N(D.closing) + ' ' + c + '*', '', 'للاستفسار يرجى مراجعة المحاسب.');
+  L.push('*الدين في نهاية الفترة: ' + N(D.closing) + ' ' + c + '*', 'تاريخ الإصدار: ' + D.printed, '', 'للاستفسار يرجى مراجعة المحاسب.');
   return L.join('\n');
 }
 /* يفتح محادثة الموظف في واتساب والنص جاهز. إن كان الكشف طويلاً (حد طول الرابط) تُفتح المحادثة ويُنسخ النص لتلصقه */
