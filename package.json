@@ -5,7 +5,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win portable --publish never"
+    "build": "electron-builder --win nsis portable --publish never"
   },
   "devDependencies": {
     "electron": "^33.2.0",
@@ -28,11 +28,42 @@
       "license.js"
     ],
     "win": {
-      "target": "portable",
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "icon": "icon.ico"
+    },
+    "copyright": "© 2026 المهندس إبراهيم مؤيد عطارباشي — شركة المسار الذهبي",
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "رواتب الموظفين",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "installerHeaderIcon": "icon.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/installerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp",
+      "language": "1025",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "artifactName": "EmployeeSalaries-Setup-${version}.${ext}",
+      "installerLanguages": [
+        "ar"
+      ]
+    },
+    "portable": {
+      "artifactName": "EmployeeSalaries-Portable-${version}.${ext}"
     }
   },
   "dependencies": {
     "exceljs": "^4.4.0"
+  },
+  "author": {
+    "name": "المهندس إبراهيم مؤيد عطارباشي"
   }
 }
