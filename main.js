@@ -6,11 +6,23 @@ let win;
 const refocus = () => { if (win) { win.focus(); win.webContents.focus(); } };
 const dataFile = () => path.join(app.getPath('userData'), 'data.json');
 
-ipcMain.handle('load', () => { try { return JSON.parse(fs.readFileSync(dataFile(), 'utf8')); } catch (e) { return null; } });
+/* تحميل آمن: إذا تلف data.json يُحفظ نسخة منه ويُسترجع آخر نسخة احتياطية صالحة بدل البدء ببيانات فارغة التي كانت ستُكتب فوق الملف عند أول حفظ */
+const readJson = f => JSON.parse(fs.readFileSync(f, 'utf8'));
+ipcMain.handle('load', () => {
+  const f = dataFile();
+  if (!fs.existsSync(f)) return null;
+  try { return readJson(f); } catch (e) {}
+  try { fs.copyFileSync(f, path.join(app.getPath('userData'), 'data.corrupt-' + Date.now() + '.json')); } catch (e) {}
+  try {
+    const dir = backupDir(), files = fs.readdirSync(dir).filter(x => /^data-.*\.json$/.test(x)).sort().reverse();
+    for (const x of files) { try { const d = readJson(path.join(dir, x)); if (d && d.employees) return d; } catch (e) {} }
+  } catch (e) {}
+  return null;
+});
 const backupDir = () => path.join(app.getPath('userData'), 'backups');
 ipcMain.handle('save', (e, d) => {
   const json = JSON.stringify(d, null, 2);
-  fs.writeFileSync(dataFile(), json);
+  const tmpf = dataFile() + '.tmp'; fs.writeFileSync(tmpf, json); fs.renameSync(tmpf, dataFile()); /* كتابة ذرّية: لا يتلف الملف إذا انقطع التيار أثناء الحفظ */
   try { // نسخة احتياطية يومية تلقائية (آخر 14 يوماً)
     fs.mkdirSync(backupDir(), { recursive: true });
     fs.writeFileSync(path.join(backupDir(), 'data-' + new Date().toISOString().slice(0, 10) + '.json'), json);

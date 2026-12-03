@@ -24,7 +24,7 @@ function verifyCode(code, dev) {
   if (!ok) return { error: 'كود التفعيل غير صحيح.' };
   let d; try { d = JSON.parse(Buffer.from(p, 'base64url').toString('utf8')); } catch (e) { return { error: 'الكود غير صالح.' }; }
   if (d.d && norm(d.d) !== norm(dev)) return { error: 'هذا الكود مخصص لجهاز آخر.' };
-  if (d.e && new Date().toISOString().slice(0, 10) > d.e) return { error: 'انتهت صلاحية الكود بتاريخ ' + d.e + '.' };
+  if (d.e && (() => { const n = new Date(), p = x => String(x).padStart(2, '0'); return n.getFullYear() + '-' + p(n.getMonth() + 1) + '-' + p(n.getDate()); })() > d.e) return { error: 'انتهت صلاحية الكود بتاريخ ' + d.e + '.' };
   return { ok: true, name: d.n || '', expiry: d.e || '', issued: d.t || '' };
 }
 function status(file) {

@@ -1,5 +1,16 @@
-let db = { settings: { currency: 'د.ع', company: 'اسم المنشأة', alertPct: 80, pin: '', overMode: 'block' }, employees: [], moves: [], users: [], seq: 1 };
-let month = new Date().toISOString().slice(0, 7);
+const DEF = () => ({ settings: { currency: 'د.ع', company: 'اسم المنشأة', alertPct: 80, pin: '', overMode: 'block' }, employees: [], moves: [], users: [], seq: 1 });
+let db = DEF();
+/* دمج القيم الافتراضية مع بيانات قديمة أو نسخة احتياطية ناقصة لتجنب الأعطال */
+function normDb(d) {
+  const b = DEF(), o = { ...b, ...d, settings: { ...b.settings, ...(d.settings || {}) } };
+  o.employees = Array.isArray(o.employees) ? o.employees : []; o.moves = Array.isArray(o.moves) ? o.moves : []; o.users = Array.isArray(o.users) ? o.users : [];
+  const mx = Math.max(0, ...o.employees.map(e => +e.id || 0), ...o.moves.map(m => +m.id || 0), ...o.users.map(u => +u.id || 0));
+  if (!(o.seq > mx)) o.seq = mx + 1; /* لا يتكرر رقم تعريف */
+  return o;
+}
+/* تاريخ اليوم بالتوقيت المحلي (toISOString يعطي UTC فيتأخر يوماً بعد منتصف الليل في العراق) */
+const today = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
+let month = today().slice(0, 7);
 let lic = { activated: false, max: 5, device: '' };
 let cu = null; /* المستخدم الحالي */
 let tab = 'dash', fEmp = '', fType = '', fq = '';
@@ -18,7 +29,7 @@ const startMo = e => (e.start || '').slice(0, 7);
 const worked = (e, mo) => !startMo(e) || mo >= startMo(e); /* لا راتب قبل شهر المباشرة */
 const active = () => db.employees.filter(e => e.active !== false && worked(e, month));
 const save = () => api.save(db);
-const monthName = m => new Date(m + '-01').toLocaleDateString('ar', { month: 'long', year: 'numeric' });
+const monthName = m => new Date(m + '-01').toLocaleDateString('ar', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 const nextMonth = mo => { let [y, m] = mo.split('-').map(Number); m++; if (m > 12) { m = 1; y++; } return y + '-' + String(m).padStart(2, '0'); };
 const prevMonth = mo => { let [y, m] = mo.split('-').map(Number); m--; if (m < 1) { m = 12; y--; } return y + '-' + String(m).padStart(2, '0'); };
@@ -117,7 +128,7 @@ function empForm(id) {
     { k: 'phone', l: 'رقم الهاتف', v: e.phone },
     { k: 'debt0', l: 'دين سابق على الموظف (إن وجد)', t: 'number', v: e.debt0 },
     { k: 'inst', l: 'القسط الشهري المتفق عليه لتسديد الدين', t: 'number', v: e.inst },
-    { k: 'start', l: 'تاريخ مباشرة العمل (يُحسب الراتب من شهر المباشرة)', t: 'date', v: id ? (e.start || '') : (new Date().toISOString().slice(0, 7) === month ? new Date().toISOString().slice(0, 10) : month + '-01') },
+    { k: 'start', l: 'تاريخ مباشرة العمل (يُحسب الراتب من شهر المباشرة)', t: 'date', v: id ? (e.start || '') : (today().slice(0, 7) === month ? today() : month + '-01') },
     { k: 'since', l: 'الدين محسوب اعتباراً من شهر', t: 'month', v: e.since || month },
     { k: 'active', l: 'الحالة', v: e.active === false ? '0' : '1', opts: [['1', 'يعمل حالياً'], ['0', 'متوقف']] }
   ], v => {
@@ -215,12 +226,14 @@ async function delEmp(id) {
 
 /* ---------- الحركات ---------- */
 function moveForm(empId) {
-  if (!active().length) { notice('أضف موظفاً أولاً'); return; }
-  const today = new Date().toISOString().slice(0, 10);
+  const list = active(); /* الموظف المحدد يُضاف للقائمة حتى لو لم يبدأ عمله بعد في الشهر المعروض، لئلا تُسجَّل الحركة على موظف آخر */
+  if (empId && emp(empId) && !list.some(e => e.id === empId)) list.push(emp(empId));
+  if (!list.length) { notice('أضف موظفاً أولاً'); return; }
+  const td = today();
   form('تسجيل حركة', [
-    { k: 'emp', l: 'الموظف', v: empId || active()[0].id, opts: active().map(e => [e.id, e.name]) },
+    { k: 'emp', l: 'الموظف', v: empId || list[0].id, opts: list.map(e => [e.id, e.name]) },
     { k: 'type', l: 'نوع الحركة', v: 'withdraw', opts: Object.entries(T) },
-    { k: 'date', l: 'التاريخ', t: 'date', v: today.startsWith(month) ? today : month + '-01' },
+    { k: 'date', l: 'التاريخ', t: 'date', v: td.startsWith(month) ? td : month + '-01' },
     { k: 'amount', l: 'المبلغ', t: 'number' }, { k: 'note', l: 'ملاحظة (اختياري)' }
   ], v => {
     if (!(+v.amount > 0) || !v.date) { notice('أدخل مبلغاً صحيحاً وتاريخاً'); return false; }
@@ -308,13 +321,13 @@ function viewPayroll() {
   <tfoot><tr><td>الإجمالي</td><td>${fmt(t.sal)}</td><td>${fmt(t.b)}</td><td>${fmt(t.w)}</td><td>${fmt(t.d)}</td><td>${fmt(t.r)}</td><td>${fmt(t.net)}</td><td>${fmt(t.debt)}</td></tr></tfoot></table></div>${pager('payroll', active().length)}`;
 }
 function payInst(id) {
-  const e = emp(id), s = stats(e), today = new Date().toISOString().slice(0, 10);
-  db.moves.push({ id: db.seq++, emp: id, type: 'repay', date: today.startsWith(month) ? today : month + '-01', amount: Math.min(e.inst, s.prev), note: 'قسط شهري', by: cu ? cu.name : '' });
+  const e = emp(id), s = stats(e), td = today();
+  db.moves.push({ id: db.seq++, emp: id, type: 'repay', date: td.startsWith(month) ? td : month + '-01', amount: Math.min(e.inst, s.prev), note: 'قسط شهري', by: cu ? cu.name : '' });
   save(); render();
 }
 function exportCsv() {
   const h = ['الموظف', 'الراتب', 'مكافآت', 'السحوبات', 'خصومات', 'تسديد دين', 'الصافي', 'الدين المتبقي'];
-  const r = active().map(e => { const s = stats(e); return [e.name, salAt(e, month), s.b, s.w, s.d, s.r, s.net, s.debt]; });
+  const r = active().map(e => { const s = stats(e); return [/^[=+\-@]/.test(e.name) ? "'" + e.name : e.name, salAt(e, month), s.b, s.w, s.d, s.r, s.net, s.debt]; });
   api.saveText(`كشف-رواتب-${month}.csv`, [h, ...r].map(x => x.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n'));
 }
 /* ---------- الكشف السنوي ---------- */
@@ -353,7 +366,7 @@ const PDFCSS = `body{margin:0;background:#fff}.an-h.pb{break-before:page;page-br
 
 function statsAt(e, mo) { const keep = month; month = mo; try { return stats(e); } finally { month = keep; } }
 function annualData(y) {
-  const cur = new Date().toISOString().slice(0, 7);
+  const cur = today().slice(0, 7);
   const months = Array.from({ length: 12 }, (_, i) => y + '-' + String(i + 1).padStart(2, '0'));
   const hasMoves = (e, mo) => db.moves.some(m => m.emp === e.id && m.date.startsWith(mo));
   const list = db.employees.filter(e => (!startMo(e) || startMo(e) <= y + '-12') && (e.active !== false || hasMoves(e, y + '-')));
@@ -361,7 +374,7 @@ function annualData(y) {
   const emps = list.map(e => {
     const tot = Z();
     const rows = months.map(mo => {
-      const label = new Date(mo + '-01').toLocaleDateString('ar', { month: 'long' });
+      const label = new Date(mo + '-01').toLocaleDateString('ar', { month: 'long', timeZone: 'UTC' });
       if (mo > cur || !worked(e, mo) || (e.active === false && !hasMoves(e, mo))) return { mo, label, empty: true };
       const s = statsAt(e, mo), r = { mo, label, sal: salAt(e, mo), b: s.b, w: s.w, d: s.d, r: s.r, net: s.net, debt: s.debt };
       ['sal', 'b', 'w', 'd', 'r', 'net'].forEach(k => { tot[k] += r[k]; all[k] += r[k]; });
@@ -370,7 +383,7 @@ function annualData(y) {
     const lastMo = months[11] <= cur ? months[11] : (months[0] > cur ? null : cur);
     return { id: e.id, name: e.name, job: e.job || '', salary: salAt(e, lastMo || months[11]), start: e.start || '', rows, tot, debt: lastMo && worked(e, lastMo) ? statsAt(e, lastMo).debt : 0 };
   });
-  return { year: y, company: db.settings.company, currency: db.settings.currency, printed: new Date().toISOString().slice(0, 10), emps, tot: all, debt: emps.reduce((a, e) => a + e.debt, 0) };
+  return { year: y, company: db.settings.company, currency: db.settings.currency, printed: today(), emps, tot: all, debt: emps.reduce((a, e) => a + e.debt, 0) };
 }
 const an = n => n ? Number(n).toLocaleString('en-US') : '<span class="mut">–</span>';
 const anTable = e => `<table class="an-t"><thead><tr><th>الشهر</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>الصافي المستحق</th><th>الدين المتبقي</th></tr></thead><tbody>
@@ -437,7 +450,7 @@ function acctData(id, from, to) {
       moves.push({ mo, label, date: x.date, type: x.type, amount: x.amount, note: x.note || '', by: x.by || '', rem });
     });
   }
-  return { company: db.settings.company, currency: db.settings.currency, printed: new Date().toISOString().slice(0, 10),
+  return { company: db.settings.company, currency: db.settings.currency, printed: today(),
     emp: { name: e.name, job: e.job || '', salary: salAt(e, to), start: e.start || '', phone: e.phone || '' }, from, to, rows, moves, tot,
     opening: statsAt(e, from).prev, closing: statsAt(e, to).debt };
 }
@@ -469,7 +482,7 @@ function viewAcct() {
 }
 function acctPrint() { window.print(); api.refocus(); }
 async function acctPdf() {
-  const D = acctData(aEmp, aFrom, aTo);
+  const D = acctData(aEmp, aFrom, aTo); if (!D) return;
   const html = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><style>${ANCSS}${PDFCSS}</style></head><body>${acctHTML(D)}</body></html>`;
   const r = await api.annualPdf(html, `كشف-حساب-${D.emp.name}-${D.from}-${D.to}.pdf`.replace(/[\\/:*?"<>|]/g, '-'));
   if (r === true) notice('تم حفظ ملف PDF.'); else if (r && r.error) notice('تعذر إنشاء الملف: ' + r.error);
@@ -549,9 +562,28 @@ function lockScreen() {
 }
 
 /* ---------- المستخدمون والصلاحيات ---------- */
+function sha256js(str) { /* احتياطي إذا لم تتوفر crypto.subtle */
+  const K = [], H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  for (let c = 2, n = 0; n < 64; c++) { let p = true; for (let d = 2; d * d <= c; d++) if (c % d === 0) { p = false; break; } if (p) K[n++] = (Math.pow(c, 1 / 3) * 4294967296) | 0; }
+  const b = Array.from(new TextEncoder().encode(str)), l = b.length * 8; b.push(0x80); while (b.length % 64 !== 56) b.push(0);
+  for (let i = 7; i >= 0; i--) b.push(i > 3 ? 0 : (l >>> (i * 8)) & 255);
+  const w = new Array(64), r = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let o = 0; o < b.length; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = (b[o + i * 4] << 24) | (b[o + i * 4 + 1] << 16) | (b[o + i * 4 + 2] << 8) | b[o + i * 4 + 3];
+    for (let i = 16; i < 64; i++) { const s0 = r(w[i - 15], 7) ^ r(w[i - 15], 18) ^ (w[i - 15] >>> 3), s1 = r(w[i - 2], 17) ^ r(w[i - 2], 19) ^ (w[i - 2] >>> 10); w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0; }
+    let [a, bb, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0, t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & bb) ^ (a & c) ^ (bb & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = bb; bb = a; a = (t1 + t2) | 0;
+    }
+    [a, bb, c, d, e, f, g, h].forEach((v, i) => H[i] = (H[i] + v) | 0);
+  }
+  return H.map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
+}
 async function hpw(p, salt) {
-  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + p));
-  return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+  const txt = salt + ':' + p;
+  try { if (crypto && crypto.subtle) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt)); return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join(''); } } catch (e) {}
+  return sha256js(txt);
 }
 const newSalt = () => Array.from(crypto.getRandomValues(new Uint8Array(8))).map(x => x.toString(16).padStart(2, '0')).join('');
 const activeAdmins = () => db.users.filter(u => u.role === 'admin' && u.active !== false);
@@ -620,7 +652,7 @@ function loginScreen() {
   document.body.appendChild(d);
   const msg = t => d.querySelector('#lm').textContent = t;
   const go = async () => {
-    const un = d.querySelector('#lu').value.trim().toLowerCase(), pw = d.querySelector('#lp').value;
+    const un = d.querySelector('#lu').value.trim().toLowerCase(), pw = d.querySelector('#lp').value.trim();
     const u = db.users.find(x => x.user.toLowerCase() === un);
     if (!u || u.active === false || await hpw(pw, u.salt) !== u.pass) { msg('اسم الدخول أو كلمة المرور غير صحيحة'); d.querySelector('#lp').value = ''; return; }
     cu = u; tab = 'dash'; d.remove(); render(); api.refocus && api.refocus();
@@ -635,7 +667,7 @@ async function restore() {
   if (!isAdmin()) return denied();
   const d = await api.restore();
   if (!d || !d.employees || !d.moves) { notice('الملف غير صالح'); return; }
-  if (await notice('سيتم استبدال البيانات الحالية. هل تريد المتابعة؟', true)) { d.users = d.users || []; db = d; if (usersOn()) { cu = null; document.querySelectorAll('main section').forEach(x => x.innerHTML = ''); loginScreen(); } save(); render(); }
+  if (await notice('سيتم استبدال البيانات الحالية. هل تريد المتابعة؟', true)) { db = normDb(d); if (usersOn()) { cu = null; document.querySelectorAll('main section').forEach(x => x.innerHTML = ''); loginScreen(); } save(); render(); }
 }
 
 const views = { dash: viewDash, emps: viewEmps, moves: viewMoves, payroll: viewPayroll, acct: viewAcct, annual: viewAnnual, settings: viewSettings, about: viewAbout };
@@ -651,4 +683,4 @@ function render() {
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
 $('#month').value = month;
 $('#month').onchange = e => { if (e.target.value) { month = e.target.value; resetPages(); render(); } };
-(async () => { const d = await api.load(); if (d) db = d; try { lic = await api.licStatus(); } catch (e) {} render(); if (usersOn()) loginScreen(); else lockScreen(); })();
+(async () => { const d = await api.load(); if (d) db = normDb(d); try { lic = await api.licStatus(); } catch (e) {} render(); if (usersOn()) loginScreen(); else lockScreen(); })();
