@@ -1,12 +1,18 @@
-let db = { settings: { currency: 'د.ع', company: 'اسم المنشأة', alertPct: 80, pin: '', overMode: 'block' }, employees: [], moves: [], seq: 1 };
+let db = { settings: { currency: 'د.ع', company: 'اسم المنشأة', alertPct: 80, pin: '', overMode: 'block' }, employees: [], moves: [], users: [], seq: 1 };
 let month = new Date().toISOString().slice(0, 7);
 let lic = { activated: false, max: 5, device: '' };
+let cu = null; /* المستخدم الحالي */
 let tab = 'dash', fEmp = '', fType = '', fq = '';
 const AL = () => +db.settings.alertPct || 80;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = n => (Number(n) || 0).toLocaleString('en-US') + ' ' + esc(db.settings.currency);
 const T = { withdraw: 'سحب', deduct: 'خصم', bonus: 'مكافأة', repay: 'تسديد دين' };
+/* الصلاحيات: إذا لم يُفعَّل نظام المستخدمين يعمل البرنامج كما كان (الكل مدير) */
+const usersOn = () => !!(db.users && db.users.length);
+const isAdmin = () => !usersOn() || (cu && cu.role === 'admin');
+const ROLES = { admin: 'مدير', acct: 'محاسب' };
+function denied() { notice('هذا الإجراء للمدير فقط.'); return false; }
 const emp = id => db.employees.find(e => e.id === id);
 const startMo = e => (e.start || '').slice(0, 7);
 const worked = (e, mo) => !startMo(e) || mo >= startMo(e); /* لا راتب قبل شهر المباشرة */
@@ -16,11 +22,22 @@ const monthName = m => new Date(m + '-01').toLocaleDateString('ar', { month: 'lo
 
 const nextMonth = mo => { let [y, m] = mo.split('-').map(Number); m++; if (m > 12) { m = 1; y++; } return y + '-' + String(m).padStart(2, '0'); };
 const prevMonth = mo => { let [y, m] = mo.split('-').map(Number); m--; if (m < 1) { m = 12; y--; } return y + '-' + String(m).padStart(2, '0'); };
+/* سجل الرواتب: e.sals = [{from:'YYYY-MM', amount}] والأول from:'0000-00' (الراتب منذ البداية). بدون سجل يُستخدم e.salary */
+const salIdx = (e, mo) => { let k = 0; (e.sals || []).forEach((x, i) => { if (x.from <= mo) k = i; }); return k; };
+const salAt = (e, mo) => (e.sals && e.sals.length ? e.sals[salIdx(e, mo)].amount : e.salary);
+function setSalary(e, amount, from) { /* from فارغ = تصحيح الراتب الساري في الشهر المحدد في البرنامج، وإلا تسري الزيادة من ذلك الشهر */
+  amount = +amount;
+  if (!e.sals || !e.sals.length) { if (e.salary === amount) return; if (!from) { e.salary = amount; return; } e.sals = [{ from: '0000-00', amount: e.salary }]; }
+  if (!from) e.sals[salIdx(e, month)].amount = amount;
+  else { const x = e.sals.find(x => x.from === from); if (x) x.amount = amount; else if (salAt(e, from) !== amount) e.sals.push({ from, amount }); }
+  e.sals.sort((a, b) => a.from.localeCompare(b.from)); e.salary = e.sals[e.sals.length - 1].amount;
+}
 function mstat(e, mo) {
   const m = db.moves.filter(x => x.emp === e.id && x.date.startsWith(mo));
   const s = t => m.filter(x => x.type === t).reduce((a, x) => a + x.amount, 0);
   const w = s('withdraw'), d = s('deduct'), b = s('bonus'), r = s('repay');
-  return { w, d, b, r, net: (worked(e, mo) ? e.salary : 0) + b - w - d - r, n: m.filter(x => x.type === 'withdraw').length };
+  const base = (worked(e, mo) ? salAt(e, mo) : 0) + b - w - d; /* قبل التسديد */
+  return { w, d, b, r, base, net: base - r, n: m.filter(x => x.type === 'withdraw').length };
 }
 /* الدين المتبقي = الدين السابق + ما زاد من السحوبات عن الراتب (يُرحَّل للشهر التالي) − التسديدات */
 function stats(e) {
@@ -28,13 +45,14 @@ function stats(e) {
   let debt = 0;
   if (month >= since) {
     debt = e.debt0 || 0;
-    for (let mo = since; mo < month; mo = nextMonth(mo)) { const x = mstat(e, mo); debt = Math.max(0, debt - x.r) + Math.max(0, -x.net); }
+    for (let mo = since; mo < month; mo = nextMonth(mo)) { const x = mstat(e, mo); debt = Math.max(0, debt + Math.max(0, -x.base) - x.r); }
   }
-  const x = mstat(e, month), short = Math.max(0, -x.net);
-  return { ...x, net: Math.max(0, x.net), prev: debt, short, debt: Math.max(0, debt - x.r) + short };
+  /* التسديد يُخصم من الراتب المتاح فقط، وما زاد عنه يُعدّ مبلغاً مدفوعاً نقداً من الموظف (مثلاً تسديد دين سحبٍ زاد عن الراتب في نفس الشهر) */
+  const x = mstat(e, month), short = Math.max(0, -x.base);
+  return { ...x, net: Math.max(0, x.base - x.r), prev: debt, short, debt: Math.max(0, debt + short - x.r) };
 }
 function totals() {
-  return active().reduce((t, e) => { const s = stats(e); t.sal += e.salary; t.w += s.w; t.d += s.d; t.b += s.b; t.r += s.r; t.net += s.net; t.debt += s.debt; return t; }, { sal: 0, w: 0, d: 0, b: 0, r: 0, net: 0, debt: 0 });
+  return active().reduce((t, e) => { const s = stats(e); t.sal += salAt(e, month); t.w += s.w; t.d += s.d; t.b += s.b; t.r += s.r; t.net += s.net; t.debt += s.debt; return t; }, { sal: 0, w: 0, d: 0, b: 0, r: 0, net: 0, debt: 0 });
 }
 
 /* نوافذ تنبيه وتأكيد داخل البرنامج (بدل alert/confirm الأصلية التي تُفقد التركيز على ويندوز) */
@@ -50,6 +68,27 @@ function notice(msg, ask) {
     d.querySelector('#y').focus();
   });
 }
+
+/* ---------- الصفحات: 20 سطراً في كل صفحة ---------- */
+const PAGE = 20, pages = { emps: 1, moves: 1, dash: 1, payroll: 1 };
+let printAll = false; /* عند الطباعة تُعرض كل الأسطر */
+function paged(key, list) {
+  const pc = Math.max(1, Math.ceil(list.length / PAGE)); if (pages[key] > pc) pages[key] = pc;
+  return printAll ? list : list.slice((pages[key] - 1) * PAGE, pages[key] * PAGE);
+}
+function pager(key, n) {
+  if (n <= PAGE || printAll) return '';
+  const pc = Math.ceil(n / PAGE), cp = pages[key], a = (cp - 1) * PAGE + 1, b = Math.min(n, cp * PAGE), nums = [];
+  for (let i = 1; i <= pc; i++) if (i === 1 || i === pc || Math.abs(i - cp) <= 2) nums.push(i);
+  const btn = (p, t, on, off) => `<button class="btn ${on ? '' : 'alt'} sm" ${off ? 'disabled' : ''} onclick="goPage('${key}',${p})">${t}</button>`;
+  let h = btn(cp - 1, 'السابق', false, cp === 1);
+  nums.forEach((p, i) => { if (i && p - nums[i - 1] > 1) h += '<span class="pg-dots">…</span>'; h += btn(p, p, p === cp, false); });
+  h += btn(cp + 1, 'التالي', false, cp === pc);
+  return `<div class="pager noprint">${h}<span class="pg-info">${a}–${b} من ${n}</span></div>`;
+}
+function goPage(key, p) { pages[key] = p; render(); }
+function resetPages() { Object.keys(pages).forEach(k => pages[k] = 1); }
+function payPrint() { printAll = true; render(); window.print(); printAll = false; render(); api.refocus(); }
 
 /* ---------- نافذة النماذج ---------- */
 function form(title, fields, onOk) {
@@ -69,10 +108,13 @@ function form(title, fields, onOk) {
 
 /* ---------- الموظفون ---------- */
 function empForm(id) {
+  if (!isAdmin()) return denied();
   const e = id ? emp(id) : {};
   form(id ? 'تعديل بيانات الموظف' : 'إضافة موظف', [
     { k: 'name', l: 'اسم الموظف', v: e.name }, { k: 'job', l: 'الوظيفة', v: e.job },
-    { k: 'salary', l: 'الراتب الشهري', t: 'number', v: e.salary }, { k: 'phone', l: 'رقم الهاتف', v: e.phone },
+    { k: 'salary', l: id ? 'الراتب الشهري (الساري في الشهر المختار)' : 'الراتب الشهري', t: 'number', v: id ? salAt(e, month) : e.salary },
+    ...(id ? [{ k: 'from', l: 'إذا تغيّر الراتب فيسري من شهر (اتركه فارغاً لتصحيح الراتب الساري دون سجل جديد)', t: 'month', v: month }] : []),
+    { k: 'phone', l: 'رقم الهاتف', v: e.phone },
     { k: 'debt0', l: 'دين سابق على الموظف (إن وجد)', t: 'number', v: e.debt0 },
     { k: 'inst', l: 'القسط الشهري المتفق عليه لتسديد الدين', t: 'number', v: e.inst },
     { k: 'start', l: 'تاريخ مباشرة العمل (يُحسب الراتب من شهر المباشرة)', t: 'date', v: id ? (e.start || '') : (new Date().toISOString().slice(0, 7) === month ? new Date().toISOString().slice(0, 10) : month + '-01') },
@@ -82,9 +124,25 @@ function empForm(id) {
     if (!v.name || !(+v.salary >= 0) || v.salary === '') { notice('أدخل اسم الموظف وراتبه'); return false; }
     const o = { name: v.name, job: v.job, salary: +v.salary, phone: v.phone, active: v.active === '1', debt0: +v.debt0 || 0, inst: +v.inst || 0, since: v.since || month, start: v.start || '' };
     if (!id && !canAdd(1)) { notice(trialMsg()); return false; }
-    if (id) Object.assign(e, o); else db.employees.push({ id: db.seq++, ...o });
+    if (id) { const { salary, ...rest } = o; Object.assign(e, rest); setSalary(e, salary, v.from); } else db.employees.push({ id: db.seq++, ...o });
     save(); render();
   });
+}
+function salHistory(id) {
+  const e = emp(id); if (!e || !e.sals) return;
+  const m = $('#modal');
+  m.innerHTML = `<div class="dlg"><h2>سجل راتب ${esc(e.name)}</h2><table><tr><th>يسري من</th><th>الراتب</th><th></th></tr>
+  ${e.sals.map(x => `<tr><td>${x.from === '0000-00' ? 'من البداية' : monthName(x.from)}</td><td>${fmt(x.amount)}</td><td>${x.from === '0000-00' ? '' : `<button class="btn del sm" onclick="delSal(${e.id},'${x.from}')">حذف</button>`}</td></tr>`).join('')}</table>
+  <p class="note">يُحسب راتب كل شهر من آخر سطر يسري في ذلك الشهر أو قبله، فلا تتغير الأشهر السابقة عند الزيادة.</p>
+  <div class="act"><button class="btn alt" id="no">إغلاق</button></div></div>`;
+  m.classList.add('on'); $('#no').onclick = () => m.classList.remove('on');
+}
+async function delSal(id, from) {
+  if (!isAdmin()) return denied();
+  const e = emp(id); if (!e || !await notice('حذف هذا السطر؟ سيعود راتب أشهره إلى السطر الذي قبله.', true)) return;
+  e.sals = e.sals.filter(x => x.from !== from); e.salary = e.sals[e.sals.length - 1].amount;
+  if (e.sals.length === 1) { e.salary = e.sals[0].amount; delete e.sals; }
+  save(); render(); if (e.sals) salHistory(id); else $('#modal').classList.remove('on');
 }
 /* ---------- استيراد الموظفين من Excel ---------- */
 let impRows = [];
@@ -104,6 +162,7 @@ function parseStart(v) {
   return '';
 }
 async function importEmps() {
+  if (!isAdmin()) return denied();
   const r = await api.importExcel(); if (!r) return;
   if (r.error) { notice('تعذرت قراءة الملف: ' + r.error); return; }
   let rows = r.rows.filter(a => a.some(c => String(c).trim() !== ''));
@@ -141,7 +200,7 @@ async function importEmps() {
       const o = { name: x.name, job: x.job, salary: x.salary, phone: x.phone, debt0: x.debt0, inst: x.inst, start: x.start };
       if (!o.start) delete o.start;
       if (x.st === 'ok') { db.employees.push({ id: db.seq++, ...o, active: true, since: month }); a++; }
-      else if (x.st === 'dup' && upd) { const e = db.employees.find(e => e.name.trim() === x.name); if (e) { Object.assign(e, o); u++; } }
+      else if (x.st === 'dup' && upd) { const e = db.employees.find(e => e.name.trim() === x.name); if (e) { const { salary, ...rest } = o; Object.assign(e, rest); setSalary(e, salary, ''); u++; } }
     });
     m.classList.remove('on'); save(); render();
     notice('تمت إضافة ' + a + ' موظف' + (u ? ' وتحديث ' + u : '') + '.');
@@ -149,6 +208,7 @@ async function importEmps() {
 }
 
 async function delEmp(id) {
+  if (!isAdmin()) return denied();
   if (!await notice('حذف الموظف مع كل سحوباته؟', true)) return;
   db.employees = db.employees.filter(e => e.id !== id); db.moves = db.moves.filter(m => m.emp !== id); save(); render();
 }
@@ -165,13 +225,11 @@ function moveForm(empId) {
   ], v => {
     if (!(+v.amount > 0) || !v.date) { notice('أدخل مبلغاً صحيحاً وتاريخاً'); return false; }
     if (v.type === 'repay') { // لا يُقبل تسديد دين إلا إذا كان على الموظف دين، وبحدود المتبقي
-      const e = emp(+v.emp), keep = month;
-      month = v.date.slice(0, 7); const st = stats(e); month = keep;
-      const left = Math.max(0, st.prev - st.r);
+      const e = emp(+v.emp), left = statsAt(e, v.date.slice(0, 7)).debt; /* الدين المتبقي بما فيه ما زاد من السحوبات عن الراتب في نفس الشهر */
       if (left <= 0) { notice('لا يوجد دين على ' + e.name + ' في هذا الشهر، فلا يمكن تسجيل تسديد دين.'); return false; }
       if (+v.amount > left) { notice('المبلغ أكبر من الدين المتبقي على ' + e.name + ' (' + left.toLocaleString('en-US') + ' ' + db.settings.currency + ').'); return false; }
     }
-    const add = () => { db.moves.push({ id: db.seq++, emp: +v.emp, type: v.type, date: v.date, amount: +v.amount, note: v.note }); save(); render(); };
+    const add = () => { db.moves.push({ id: db.seq++, emp: +v.emp, type: v.type, date: v.date, amount: +v.amount, note: v.note, by: cu ? cu.name : '' }); save(); render(); };
     if (v.type === 'withdraw') { // سحب أكثر من المتبقي من الراتب
       const e = emp(+v.emp), left = Math.max(0, mstat(e, v.date.slice(0, 7)).net);
       if (+v.amount > left) {
@@ -184,14 +242,14 @@ function moveForm(empId) {
     add();
   });
 }
-async function delMove(id) { if (await notice('حذف هذه الحركة؟', true)) { db.moves = db.moves.filter(m => m.id !== id); save(); render(); } }
+async function delMove(id) { if (!isAdmin()) return denied(); if (await notice('حذف هذه الحركة؟', true)) { db.moves = db.moves.filter(m => m.id !== id); save(); render(); } }
 function statement(id) {
   const e = emp(id), s = stats(e);
   const rows = db.moves.filter(x => x.emp === id && x.date.startsWith(month)).sort((a, b) => a.date.localeCompare(b.date));
   const m = $('#modal');
   m.innerHTML = `<div class="dlg"><p class="sub" style="margin:0 0 4px">${esc(db.settings.company)}</p><h2>قسيمة راتب — ${esc(e.name)} — ${monthName(month)}</h2>
   <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th></tr>${rows.map(r => `<tr><td>${r.date}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا توجد حركات هذا الشهر</td></tr>'}</table>
-  <p style="margin-top:14px">الراتب: <b>${fmt(e.salary)}</b> — صافي المستحق: <b class="pos">${fmt(s.net)}</b> — الدين المتبقي: <b class="${s.debt ? 'neg' : 'pos'}">${fmt(s.debt)}</b></p>
+  <p style="margin-top:14px">الراتب: <b>${fmt(salAt(e, month))}</b> — صافي المستحق: <b class="pos">${fmt(s.net)}</b> — الدين المتبقي: <b class="${s.debt ? 'neg' : 'pos'}">${fmt(s.debt)}</b></p>
   <p style="margin-top:34px;display:flex;justify-content:space-between"><span>توقيع المحاسب: ..........</span><span>توقيع الموظف: ..........</span></p><div class="act"><button class="btn brass" id="pr">طباعة القسيمة</button><button class="btn alt" id="no">إغلاق</button></div></div>`;
   m.classList.add('on'); $('#no').onclick = () => m.classList.remove('on');
   $('#pr').onclick = () => { document.body.classList.add('slip'); window.print(); document.body.classList.remove('slip'); api.refocus(); };
@@ -210,7 +268,7 @@ function trendBox() {
 }
 function viewDash() {
   const t = totals(), list = active();
-  const bars = list.map(e => { const s = stats(e), p = e.salary ? Math.min(100, s.w / e.salary * 100) : 0; return { e, s, p }; }).sort((a, b) => b.p - a.p);
+  const bars = list.map(e => { const s = stats(e), sa = salAt(e, month), p = sa ? Math.min(100, s.w / sa * 100) : 0; return { e, s, p }; }).sort((a, b) => b.p - a.p);
   return `<h1>لوحة المتابعة</h1><p class="sub">${monthName(month)}</p>
   <div class="cards">
     <div class="k"><small>عدد الموظفين</small><strong>${list.length}</strong></div>
@@ -221,41 +279,42 @@ function viewDash() {
   </div>
   ${alertBox(bars)}${trendBox()}<h3 style="margin-bottom:10px">نسبة السحب من الراتب لكل موظف</h3>
   <div class="box"><table><tr><th>الموظف</th><th>السحوبات</th><th>عدد مرات السحب</th><th>النسبة من الراتب</th><th>الدين المتبقي</th></tr>
-  ${bars.map(({ e, s, p }) => `<tr><td>${esc(e.name)}</td><td>${fmt(s.w)}</td><td>${s.n}</td>
-  <td><div style="display:flex;align-items:center;gap:10px"><div class="meter" style="flex:1"><i class="${p >= AL() ? 'hi' : p >= AL() * 0.6 ? 'mid' : ''}" style="width:${p}%"></i></div><span>${Math.round(p)}%</span></div></td><td class="${s.debt ? 'neg' : ''}">${fmt(s.debt)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">أضف موظفين من تبويب «الموظفون» لتبدأ المتابعة</td></tr>'}</table></div>`;
+  ${paged('dash', bars).map(({ e, s, p }) => `<tr><td>${esc(e.name)}</td><td>${fmt(s.w)}</td><td>${s.n}</td>
+  <td><div style="display:flex;align-items:center;gap:10px"><div class="meter" style="flex:1"><i class="${p >= AL() ? 'hi' : p >= AL() * 0.6 ? 'mid' : ''}" style="width:${p}%"></i></div><span>${Math.round(p)}%</span></div></td><td class="${s.debt ? 'neg' : ''}">${fmt(s.debt)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">أضف موظفين من تبويب «الموظفون» لتبدأ المتابعة</td></tr>'}</table></div>${pager('dash', bars.length)}`;
 }
+const empList = () => db.employees.filter(e => !fq || (e.name + ' ' + (e.job || '')).includes(fq));
 function viewEmps() {
   return `<h1>الموظفون</h1><p class="sub">بيانات الموظفين ورواتبهم الأساسية</p>
-  <div class="bar"><button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button><input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
+  <div class="bar">${isAdmin() ? `<button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button>` : ''}<input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;pages.emps=1;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
   <div class="box"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الهاتف</th><th>الراتب</th><th>الدين المتبقي</th><th>الحالة</th><th></th></tr>
-  ${db.employees.filter(e => !fq || (e.name + ' ' + (e.job || '')).includes(fq)).map(e => `<tr><td><b>${esc(e.name)}</b>${e.start ? `<br><small style="color:var(--mut)">باشر: <bdi dir="ltr">${esc(e.start)}</bdi></small>` : ''}</td><td>${esc(e.job)}</td><td>${esc(e.phone)}</td><td>${fmt(e.salary)}</td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
-  <td><button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> <button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> <button class="btn del sm" onclick="delEmp(${e.id})">حذف</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>`;
+  ${paged('emps', empList()).map(e => `<tr><td><b>${esc(e.name)}</b>${e.start ? `<br><small style="color:var(--mut)">باشر: <bdi dir="ltr">${esc(e.start)}</bdi></small>` : ''}</td><td>${esc(e.job)}</td><td>${esc(e.phone)}</td><td>${fmt(salAt(e, month))}</td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
+  <td>${e.active === false ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> <button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> ${isAdmin() ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> <button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
 }
 function viewMoves() {
   const rows = db.moves.filter(m => m.date.startsWith(month) && (!fEmp || m.emp == fEmp) && (!fType || m.type === fType)).sort((a, b) => b.date.localeCompare(a.date));
   return `<h1>السحوبات والحركات</h1><p class="sub">${monthName(month)} — سحوبات وخصومات ومكافآت</p>
   <div class="bar"><button class="btn" onclick="moveForm()">تسجيل سحب / حركة</button>
-  <select onchange="fEmp=this.value;render()"><option value="">كل الموظفين</option>${db.employees.map(e => `<option value="${e.id}" ${fEmp == e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
-  <select onchange="fType=this.value;render()"><option value="">كل الأنواع</option>${Object.entries(T).map(([k, v]) => `<option value="${k}" ${fType === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-  <div class="box"><table><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th><th></th></tr>
-  ${rows.map(r => `<tr><td>${r.date}</td><td>${esc(emp(r.emp)?.name)}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td><td>${esc(r.note)}</td><td><button class="btn del sm" onclick="delMove(${r.id})">حذف</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">لا توجد حركات في هذا الشهر</td></tr>'}</table></div>`;
+  <select onchange="fEmp=this.value;pages.moves=1;render()"><option value="">كل الموظفين</option>${db.employees.map(e => `<option value="${e.id}" ${fEmp == e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
+  <select onchange="fType=this.value;pages.moves=1;render()"><option value="">كل الأنواع</option>${Object.entries(T).map(([k, v]) => `<option value="${k}" ${fType === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+  <div class="box"><table><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th>${usersOn() ? '<th>سجّلها</th>' : ''}<th></th></tr>
+  ${paged('moves', rows).map(r => `<tr><td>${r.date}</td><td>${esc(emp(r.emp)?.name)}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td><td>${esc(r.note)}</td>${usersOn() ? `<td>${esc(r.by)}</td>` : ''}<td>${isAdmin() ? `<button class="btn del sm" onclick="delMove(${r.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا توجد حركات في هذا الشهر</td></tr>'}</table></div>${pager('moves', rows.length)}`;
 }
 function viewPayroll() {
   const t = totals();
   return `<div class="ph"><h1>${esc(db.settings.company)}</h1></div><h1>كشف رواتب ${monthName(month)}</h1><p class="sub">الراتب + المكافآت − السحوبات − الخصومات − تسديد الدين = صافي المستحق. ما زاد من السحوبات عن الراتب يُرحَّل كدين للشهر التالي</p>
-  <div class="bar noprint"><button class="btn brass" onclick="window.print()">طباعة الكشف</button><button class="btn alt" onclick="exportCsv()">تصدير Excel (CSV)</button></div>
-  <div class="box"><table><tr><th>الموظف</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>صافي المستحق</th><th>الدين المتبقي</th></tr>
-  ${active().map(e => { const s = stats(e); return `<tr><td><b>${esc(e.name)}</b> <button class="btn alt sm noprint" onclick="statement(${e.id})">قسيمة</button></td><td>${fmt(e.salary)}</td><td>${fmt(s.b)}</td><td class="neg">${fmt(s.w)}</td><td>${fmt(s.d)}</td><td>${fmt(s.r)}${e.inst > 0 && s.prev > 0 && !s.r ? ` <button class="btn alt sm noprint" onclick="payInst(${e.id})">خصم القسط</button>` : ''}</td><td><b class="pos">${fmt(s.net)}</b></td><td class="${s.debt ? 'neg' : ''}">${fmt(s.debt)}</td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">لا يوجد موظفون</td></tr>'}</table>
-  <table><tfoot><tr><td>الإجمالي</td><td>${fmt(t.sal)}</td><td>${fmt(t.b)}</td><td>${fmt(t.w)}</td><td>${fmt(t.d)}</td><td>${fmt(t.r)}</td><td>${fmt(t.net)}</td><td>${fmt(t.debt)}</td></tr></tfoot></table></div>`;
+  <div class="bar noprint"><button class="btn brass" onclick="payPrint()">طباعة الكشف</button><button class="btn alt" onclick="exportCsv()">تصدير Excel (CSV)</button></div>
+  <div class="box"><table class="pt"><tr><th>الموظف</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>صافي المستحق</th><th>الدين المتبقي</th></tr>
+  ${paged('payroll', active()).map(e => { const s = stats(e); return `<tr><td><b>${esc(e.name)}</b> <button class="btn alt sm noprint" onclick="statement(${e.id})">قسيمة</button></td><td>${fmt(salAt(e, month))}</td><td>${fmt(s.b)}</td><td class="neg">${fmt(s.w)}</td><td>${fmt(s.d)}</td><td>${fmt(s.r)}${e.inst > 0 && s.prev > 0 && !s.r ? ` <button class="btn alt sm noprint" onclick="payInst(${e.id})">خصم القسط</button>` : ''}</td><td><b class="pos">${fmt(s.net)}</b></td><td class="${s.debt ? 'neg' : ''}">${fmt(s.debt)}</td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">لا يوجد موظفون</td></tr>'}
+  <tfoot><tr><td>الإجمالي</td><td>${fmt(t.sal)}</td><td>${fmt(t.b)}</td><td>${fmt(t.w)}</td><td>${fmt(t.d)}</td><td>${fmt(t.r)}</td><td>${fmt(t.net)}</td><td>${fmt(t.debt)}</td></tr></tfoot></table></div>${pager('payroll', active().length)}`;
 }
 function payInst(id) {
   const e = emp(id), s = stats(e), today = new Date().toISOString().slice(0, 10);
-  db.moves.push({ id: db.seq++, emp: id, type: 'repay', date: today.startsWith(month) ? today : month + '-01', amount: Math.min(e.inst, s.prev), note: 'قسط شهري' });
+  db.moves.push({ id: db.seq++, emp: id, type: 'repay', date: today.startsWith(month) ? today : month + '-01', amount: Math.min(e.inst, s.prev), note: 'قسط شهري', by: cu ? cu.name : '' });
   save(); render();
 }
 function exportCsv() {
   const h = ['الموظف', 'الراتب', 'مكافآت', 'السحوبات', 'خصومات', 'تسديد دين', 'الصافي', 'الدين المتبقي'];
-  const r = active().map(e => { const s = stats(e); return [e.name, e.salary, s.b, s.w, s.d, s.r, s.net, s.debt]; });
+  const r = active().map(e => { const s = stats(e); return [e.name, salAt(e, month), s.b, s.w, s.d, s.r, s.net, s.debt]; });
   api.saveText(`كشف-رواتب-${month}.csv`, [h, ...r].map(x => x.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n'));
 }
 /* ---------- الكشف السنوي ---------- */
@@ -304,12 +363,12 @@ function annualData(y) {
     const rows = months.map(mo => {
       const label = new Date(mo + '-01').toLocaleDateString('ar', { month: 'long' });
       if (mo > cur || !worked(e, mo) || (e.active === false && !hasMoves(e, mo))) return { mo, label, empty: true };
-      const s = statsAt(e, mo), r = { mo, label, sal: e.salary, b: s.b, w: s.w, d: s.d, r: s.r, net: s.net, debt: s.debt };
+      const s = statsAt(e, mo), r = { mo, label, sal: salAt(e, mo), b: s.b, w: s.w, d: s.d, r: s.r, net: s.net, debt: s.debt };
       ['sal', 'b', 'w', 'd', 'r', 'net'].forEach(k => { tot[k] += r[k]; all[k] += r[k]; });
       return r;
     });
     const lastMo = months[11] <= cur ? months[11] : (months[0] > cur ? null : cur);
-    return { id: e.id, name: e.name, job: e.job || '', salary: e.salary, start: e.start || '', rows, tot, debt: lastMo && worked(e, lastMo) ? statsAt(e, lastMo).debt : 0 };
+    return { id: e.id, name: e.name, job: e.job || '', salary: salAt(e, lastMo || months[11]), start: e.start || '', rows, tot, debt: lastMo && worked(e, lastMo) ? statsAt(e, lastMo).debt : 0 };
   });
   return { year: y, company: db.settings.company, currency: db.settings.currency, printed: new Date().toISOString().slice(0, 10), emps, tot: all, debt: emps.reduce((a, e) => a + e.debt, 0) };
 }
@@ -360,6 +419,63 @@ async function annualPdf() {
   if (r === true) notice('تم حفظ ملف PDF.'); else if (r && r.error) notice('تعذر إنشاء الملف: ' + r.error);
 }
 
+/* ---------- كشف حساب الموظف (طباعة / PDF) ---------- */
+let aEmp = 0, aFrom = '', aTo = '';
+function acctData(id, from, to) {
+  const e = emp(id); if (!e) return null;
+  if (from > to) [from, to] = [to, from];
+  const rows = [], moves = [], tot = { sal: 0, b: 0, w: 0, d: 0, r: 0 };
+  for (let mo = from, n = 0; mo <= to && n < 120; mo = nextMonth(mo), n++) {
+    const wk = worked(e, mo), ms = db.moves.filter(x => x.emp === e.id && x.date.startsWith(mo)).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+    if (!wk && !ms.length) continue;
+    const s = statsAt(e, mo), label = monthName(mo), sal = wk ? salAt(e, mo) : 0;
+    rows.push({ mo, label, sal, b: s.b, w: s.w, d: s.d, r: s.r, net: s.net, debt: s.debt });
+    tot.sal += sal; ['b', 'w', 'd', 'r'].forEach(k => tot[k] += s[k]);
+    let rem = sal; /* المتبقي من راتب الشهر بعد كل حركة (السالب = زيادة عن الراتب تُرحَّل ديناً) */
+    ms.forEach(x => {
+      if (x.type === 'bonus') rem += x.amount; else if (x.type === 'repay') rem -= Math.min(x.amount, Math.max(0, rem)); else rem -= x.amount;
+      moves.push({ mo, label, date: x.date, type: x.type, amount: x.amount, note: x.note || '', by: x.by || '', rem });
+    });
+  }
+  return { company: db.settings.company, currency: db.settings.currency, printed: new Date().toISOString().slice(0, 10),
+    emp: { name: e.name, job: e.job || '', salary: salAt(e, to), start: e.start || '', phone: e.phone || '' }, from, to, rows, moves, tot,
+    opening: statsAt(e, from).prev, closing: statsAt(e, to).debt };
+}
+function acctHTML(D) {
+  const cur = esc(D.currency), k = (t, v, c) => `<div class="${c}"><small>${t}</small><b>${Number(v).toLocaleString('en-US')} ${cur}</b></div>`;
+  const byMo = []; D.moves.forEach(x => { let g = byMo.find(g => g.mo === x.mo); if (!g) byMo.push(g = { mo: x.mo, label: x.label, list: [] }); g.list.push(x); });
+  const mv = byMo.map(g => `<tr><td colspan="5" style="background:#e6eeec;font-weight:700;text-align:right">${g.label}</td></tr>` + g.list.map(x => `<tr><td>${esc(x.date)}</td><td>${T[x.type]}</td><td class="${x.type === 'bonus' ? 'pos' : 'neg'}">${an(x.amount)}</td><td class="${x.rem < 0 ? 'neg' : ''}">${x.rem ? Number(x.rem).toLocaleString('en-US') : '<span class="mut">0</span>'}</td><td style="text-align:right">${esc(x.note) || '<span class="mut">–</span>'}</td></tr>`).join('')).join('');
+  return `<div class="an"><div class="an-head"><div><small>${esc(D.company)}</small><h1>كشف حساب موظف</h1></div><div class="an-year" style="font-size:22px;line-height:1.5;text-align:left">${esc(D.emp.name)}<small>تاريخ الإصدار ${D.printed}</small></div></div>
+  <div class="an-chips" style="margin-bottom:14px">${D.emp.job ? `<i>الوظيفة: <b>${esc(D.emp.job)}</b></i>` : ''}<i>الراتب الشهري: <b>${Number(D.emp.salary).toLocaleString('en-US')}</b></i>${D.emp.start ? `<i>باشر العمل: <b><bdi dir="ltr">${esc(D.emp.start)}</bdi></b></i>` : ''}<i>الفترة: <b>${monthName(D.from)} — ${monthName(D.to)}</b></i></div>
+  <div class="an-kpis" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px">${k('الدين في بداية الفترة', D.opening, 'b')}${k('إجمالي السحوبات', D.tot.w, 'r')}${k('إجمالي الخصومات', D.tot.d, 'r')}${k('إجمالي المكافآت', D.tot.b, 'g')}${k('إجمالي تسديد الدين', D.tot.r, 'g')}${k('الدين في نهاية الفترة', D.closing, 'b')}</div>
+  <h2 class="an-h">الملخص الشهري<small>المبالغ بالـ ${cur}</small></h2>
+  ${D.rows.length ? `<table class="an-t"><thead><tr><th>الشهر</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>الصافي المستحق</th><th>الدين المتبقي</th></tr></thead><tbody>
+  ${D.rows.map(r => `<tr><td>${r.label}</td><td>${an(r.sal)}</td><td>${an(r.b)}</td><td class="neg">${an(r.w)}</td><td>${an(r.d)}</td><td>${an(r.r)}</td><td class="pos">${an(r.net)}</td><td class="${r.debt ? 'neg' : ''}">${an(r.debt)}</td></tr>`).join('')}</tbody>
+  <tfoot><tr><td>الإجمالي</td><td>${an(D.tot.sal)}</td><td>${an(D.tot.b)}</td><td class="neg">${an(D.tot.w)}</td><td>${an(D.tot.d)}</td><td>${an(D.tot.r)}</td><td></td><td class="${D.closing ? 'neg' : ''}">${an(D.closing)}</td></tr></tfoot></table>` : '<p class="empty">لا توجد أشهر عمل في هذه الفترة.</p>'}
+  <h2 class="an-h">تفصيل الحركات<small>عددها ${D.moves.length}</small></h2>
+  ${D.moves.length ? `<table class="an-t"><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>المتبقي من راتب الشهر</th><th>الملاحظة</th></tr></thead><tbody>${mv}</tbody></table>` : '<p class="empty">لا توجد حركات في هذه الفترة.</p>'}
+  <p style="margin-top:34px;display:flex;justify-content:space-between"><span>توقيع المحاسب: ..........</span><span>توقيع الموظف: ..........</span></p>
+  <p class="an-foot">الصافي = الراتب + المكافآت − السحوبات − الخصومات − تسديد الدين. «المتبقي من راتب الشهر» يتحدّث بعد كل حركة، والقيمة السالبة هي ما زاد عن الراتب وتُرحَّل ديناً للشهر التالي. الدين المتبقي محسوب في نهاية كل شهر.</p></div>`;
+}
+function viewAcct() {
+  if (!db.employees.length) return '<h1>كشف حساب موظف</h1><div class="box"><p class="empty">لا يوجد موظفون بعد.</p></div>';
+  if (!emp(aEmp)) aEmp = db.employees[0].id;
+  if (!aTo) aTo = month; if (!aFrom) aFrom = month.slice(0, 4) + '-01';
+  return `<div class="bar noprint"><label>الموظف</label><select onchange="aEmp=+this.value;render()">${db.employees.map(e => `<option value="${e.id}" ${e.id === aEmp ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
+  <label>من شهر</label><input type="month" value="${aFrom}" onchange="aFrom=this.value||aFrom;render()">
+  <label>إلى شهر</label><input type="month" value="${aTo}" onchange="aTo=this.value||aTo;render()"><span class="sp"></span>
+  <button class="btn brass" onclick="acctPrint()">طباعة</button><button class="btn" onclick="acctPdf()">تصدير PDF</button></div>
+  ${acctHTML(acctData(aEmp, aFrom, aTo))}`;
+}
+function acctPrint() { window.print(); api.refocus(); }
+async function acctPdf() {
+  const D = acctData(aEmp, aFrom, aTo);
+  const html = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><style>${ANCSS}${PDFCSS}</style></head><body>${acctHTML(D)}</body></html>`;
+  const r = await api.annualPdf(html, `كشف-حساب-${D.emp.name}-${D.from}-${D.to}.pdf`.replace(/[\\/:*?"<>|]/g, '-'));
+  if (r === true) notice('تم حفظ ملف PDF.'); else if (r && r.error) notice('تعذر إنشاء الملف: ' + r.error);
+}
+function acctOpen(id) { aEmp = id; aFrom = month.slice(0, 4) + '-01'; aTo = month; tab = 'acct'; render(); }
+
 /* ---------- حول البرنامج ---------- */
 function viewAbout() {
   return `<h1>حول البرنامج</h1><p class="sub">معلومات المطوّر والتواصل</p>
@@ -408,13 +524,15 @@ function viewSettings() {
   <div class="set"><h3>النسخ الاحتياطي</h3><div class="bar"><button class="btn alt" onclick="api.backup(db)">حفظ نسخة احتياطية</button><button class="btn alt" onclick="restore()">استرجاع نسخة</button></div>
   <div class="bar" style="margin-top:12px"><button class="btn alt" onclick="api.openBackups()">فتح مجلد النسخ التلقائية</button></div>
   <p class="note">يُحفظ تلقائياً كل يوم نسخة من البيانات (آخر 14 يوماً). خذ نسخة يدوية أيضاً قبل تغيير الجهاز أو إعادة تثبيت ويندوز.</p></div>
+  ${viewUsers()}
   <div class="set"><h3>قفل البرنامج</h3><label>رمز الدخول (4 أرقام أو أكثر)</label><input id="s_pin" type="password" inputmode="numeric" placeholder="${db.settings.pin ? 'القفل مفعّل — اكتب رمزاً جديداً أو اتركه فارغاً لإلغائه' : 'غير مفعّل'}">
   <div class="act" style="margin-top:14px"><button class="btn" onclick="setPin()">حفظ الرمز</button></div>
-  <p class="note">القفل يمنع فتح البرنامج بدون الرمز، لكنه لا يشفّر ملف البيانات نفسه.</p></div>`;
+  <p class="note">القفل يمنع فتح البرنامج بدون الرمز، لكنه لا يشفّر ملف البيانات نفسه. عند تفعيل المستخدمين تُستبدل شاشة الرمز بشاشة تسجيل الدخول.</p></div>`;
 }
-function saveSettings() { db.settings.company = $('#s_co').value.trim(); db.settings.currency = $('#s_cur').value.trim() || 'د.ع'; db.settings.alertPct = +$('#s_al').value || 80; db.settings.overMode = $('#s_over').value; save(); render(); }
+function saveSettings() { if (!isAdmin()) return denied(); db.settings.company = $('#s_co').value.trim(); db.settings.currency = $('#s_cur').value.trim() || 'د.ع'; db.settings.alertPct = +$('#s_al').value || 80; db.settings.overMode = $('#s_over').value; save(); render(); }
 const hash = s => { let h = 5381; for (const c of s + 'ws') h = ((h * 33) ^ c.charCodeAt(0)) | 0; return String(h >>> 0); };
 async function setPin() {
+  if (!isAdmin()) return denied();
   const v = $('#s_pin').value.trim();
   if (!v) { if (db.settings.pin && await notice('إلغاء قفل البرنامج؟', true)) { db.settings.pin = ''; save(); render(); } return; }
   if (v.length < 4) { notice('الرمز 4 أرقام على الأقل'); return; }
@@ -429,14 +547,102 @@ function lockScreen() {
   i.oninput = () => { if (hash(i.value) === db.settings.pin) d.remove(); };
   i.onkeydown = ev => { if (ev.key === 'Enter' && hash(i.value) !== db.settings.pin) { d.querySelector('#lm').textContent = 'الرمز غير صحيح'; i.value = ''; } };
 }
+
+/* ---------- المستخدمون والصلاحيات ---------- */
+async function hpw(p, salt) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + p));
+  return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+}
+const newSalt = () => Array.from(crypto.getRandomValues(new Uint8Array(8))).map(x => x.toString(16).padStart(2, '0')).join('');
+const activeAdmins = () => db.users.filter(u => u.role === 'admin' && u.active !== false);
+function viewUsers() {
+  if (!isAdmin()) return '';
+  if (!usersOn()) return `<div class="set"><h3>المستخدمون والصلاحيات</h3>
+  <p class="note" style="margin-top:0">غير مفعّل حالياً، والبرنامج يفتح بدون حساب. فعّله لإنشاء حساب مدير وحسابات محاسبين.</p>
+  <div class="act" style="margin-top:12px"><button class="btn" onclick="enableUsers()">تفعيل المستخدمين</button></div></div>`;
+  return `<div class="set"><h3>المستخدمون والصلاحيات</h3>
+  <table><tr><th>الاسم</th><th>اسم الدخول</th><th>الصلاحية</th><th>الحالة</th><th></th></tr>
+  ${db.users.map(u => `<tr><td><b>${esc(u.name)}</b></td><td><bdi dir="ltr">${esc(u.user)}</bdi></td><td>${ROLES[u.role]}</td><td>${u.active === false ? 'موقوف' : 'فعّال'}</td>
+  <td><button class="btn alt sm" onclick="userForm(${u.id})">تعديل</button> <button class="btn del sm" onclick="delUser(${u.id})">حذف</button></td></tr>`).join('')}</table>
+  <div class="act" style="margin-top:12px"><button class="btn" onclick="userForm()">إضافة مستخدم</button></div>
+  <p class="note">المدير: كل الصلاحيات (الموظفون، الحذف، الإعدادات، النسخ الاحتياطي، المستخدمون). المحاسب: تسجيل الحركات وعرض اللوحة والكشوفات والطباعة فقط، دون تعديل الموظفين أو حذف أي شيء أو فتح الإعدادات.</p></div>`;
+}
+function enableUsers() {
+  form('تفعيل المستخدمين — إنشاء حساب المدير', [
+    { k: 'name', l: 'الاسم' }, { k: 'user', l: 'اسم الدخول' }, { k: 'pass', l: 'كلمة المرور (4 أحرف على الأقل)', t: 'password' }
+  ], v => {
+    if (!v.name || !v.user || v.pass.length < 4) { notice('أكمل الحقول، وكلمة المرور 4 أحرف على الأقل'); return false; }
+    (async () => {
+      const salt = newSalt();
+      const u = { id: db.seq++, name: v.name, user: v.user, salt, pass: await hpw(v.pass, salt), role: 'admin', active: true };
+      db.users = [u]; cu = u; save(); $('#modal').classList.remove('on'); render();
+      notice('تم تفعيل المستخدمين. سيُطلب تسجيل الدخول عند كل فتح للبرنامج. احفظ كلمة المرور جيداً.');
+    })();
+    return false;
+  });
+}
+function userForm(id) {
+  if (!isAdmin()) return denied();
+  const u = id ? db.users.find(x => x.id === id) : {};
+  form(id ? 'تعديل مستخدم' : 'إضافة مستخدم', [
+    { k: 'name', l: 'الاسم', v: u.name }, { k: 'user', l: 'اسم الدخول', v: u.user },
+    { k: 'pass', l: id ? 'كلمة مرور جديدة (اتركها فارغة بلا تغيير)' : 'كلمة المرور (4 أحرف على الأقل)', t: 'password' },
+    { k: 'role', l: 'الصلاحية', v: u.role || 'acct', opts: Object.entries(ROLES) },
+    { k: 'active', l: 'الحالة', v: u.active === false ? '0' : '1', opts: [['1', 'فعّال'], ['0', 'موقوف']] }
+  ], v => {
+    if (!v.name || !v.user) { notice('الاسم واسم الدخول مطلوبان'); return false; }
+    if (db.users.some(x => x.id !== id && x.user.toLowerCase() === v.user.toLowerCase())) { notice('اسم الدخول مستخدم من قبل'); return false; }
+    if ((!id && v.pass.length < 4) || (v.pass && v.pass.length < 4)) { notice('كلمة المرور 4 أحرف على الأقل'); return false; }
+    const act = v.active === '1';
+    if (id && u.role === 'admin' && (v.role !== 'admin' || !act) && activeAdmins().length <= 1) { notice('لا يمكن إزالة آخر مدير فعّال.'); return false; }
+    if (id && u.id === (cu && cu.id) && (v.role !== 'admin' || !act)) { notice('لا يمكنك تغيير صلاحية حسابك أو إيقافه وأنت مسجّل به.'); return false; }
+    (async () => {
+      const o = id ? u : { id: db.seq++, salt: newSalt() };
+      Object.assign(o, { name: v.name, user: v.user, role: v.role, active: act });
+      if (v.pass) { o.salt = newSalt(); o.pass = await hpw(v.pass, o.salt); }
+      if (!id) db.users.push(o);
+      save(); $('#modal').classList.remove('on'); render();
+    })();
+    return false;
+  });
+}
+async function delUser(id) {
+  if (!isAdmin()) return denied();
+  const u = db.users.find(x => x.id === id); if (!u) return;
+  if (cu && u.id === cu.id) { notice('لا يمكنك حذف حسابك وأنت مسجّل به.'); return; }
+  if (u.role === 'admin' && u.active !== false && activeAdmins().length <= 1) { notice('لا يمكن حذف آخر مدير فعّال.'); return; }
+  if (!await notice('حذف المستخدم ' + u.name + '؟', true)) return;
+  db.users = db.users.filter(x => x.id !== id); save(); render();
+}
+function loginScreen() {
+  const d = document.createElement('div'); d.className = 'lock';
+  d.innerHTML = '<b>رواتب</b><input id="lu" placeholder="اسم الدخول" style="letter-spacing:0;font-size:17px"><input type="password" id="lp" placeholder="كلمة المرور" style="letter-spacing:2px;font-size:17px"><button class="btn brass" id="lg">دخول</button><span id="lm"></span>';
+  document.body.appendChild(d);
+  const msg = t => d.querySelector('#lm').textContent = t;
+  const go = async () => {
+    const un = d.querySelector('#lu').value.trim().toLowerCase(), pw = d.querySelector('#lp').value;
+    const u = db.users.find(x => x.user.toLowerCase() === un);
+    if (!u || u.active === false || await hpw(pw, u.salt) !== u.pass) { msg('اسم الدخول أو كلمة المرور غير صحيحة'); d.querySelector('#lp').value = ''; return; }
+    cu = u; tab = 'dash'; d.remove(); render(); api.refocus && api.refocus();
+  };
+  d.querySelector('#lg').onclick = go;
+  d.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  d.querySelector('#lu').focus();
+}
+function logout() { cu = null; tab = 'dash'; $('#' + 'dash').innerHTML = ''; document.querySelectorAll('main section').forEach(x => x.innerHTML = ''); loginScreen(); }
+
 async function restore() {
+  if (!isAdmin()) return denied();
   const d = await api.restore();
   if (!d || !d.employees || !d.moves) { notice('الملف غير صالح'); return; }
-  if (await notice('سيتم استبدال البيانات الحالية. هل تريد المتابعة؟', true)) { db = d; save(); render(); }
+  if (await notice('سيتم استبدال البيانات الحالية. هل تريد المتابعة؟', true)) { d.users = d.users || []; db = d; if (usersOn()) { cu = null; document.querySelectorAll('main section').forEach(x => x.innerHTML = ''); loginScreen(); } save(); render(); }
 }
 
-const views = { dash: viewDash, emps: viewEmps, moves: viewMoves, payroll: viewPayroll, annual: viewAnnual, settings: viewSettings, about: viewAbout };
+const views = { dash: viewDash, emps: viewEmps, moves: viewMoves, payroll: viewPayroll, acct: viewAcct, annual: viewAnnual, settings: viewSettings, about: viewAbout };
 function render() {
+  if (tab === 'settings' && !isAdmin()) tab = 'dash';
+  document.querySelectorAll('#tabs button[data-t="settings"]').forEach(b => b.style.display = isAdmin() ? '' : 'none');
+  const ub = $('#userbadge'); if (ub) ub.innerHTML = usersOn() && cu ? `<span>${esc(cu.name)} — ${ROLES[cu.role]}</span><button class="btn alt sm" onclick="logout()">تسجيل الخروج</button>` : '';
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === tab));
   $('#' + tab).innerHTML = views[tab]();
@@ -444,5 +650,5 @@ function render() {
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
 $('#month').value = month;
-$('#month').onchange = e => { if (e.target.value) { month = e.target.value; render(); } };
-(async () => { const d = await api.load(); if (d) db = d; try { lic = await api.licStatus(); } catch (e) {} render(); lockScreen(); })();
+$('#month').onchange = e => { if (e.target.value) { month = e.target.value; resetPages(); render(); } };
+(async () => { const d = await api.load(); if (d) db = d; try { lic = await api.licStatus(); } catch (e) {} render(); if (usersOn()) loginScreen(); else lockScreen(); })();
