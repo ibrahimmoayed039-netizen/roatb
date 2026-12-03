@@ -22,14 +22,14 @@ const AL = () => +db.settings.alertPct || 80;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = n => (Number(n) || 0).toLocaleString('en-US') + ' ' + esc(db.settings.currency);
-const T = { withdraw: 'سحب', deduct: 'خصم', bonus: 'مكافأة', repay: 'تسديد دين' };
+const T = { withdraw: 'سحب', deduct: 'خصم', bonus: 'مكافأة', repay: 'تسديد دين (من الراتب)', cash: 'تسديد دين كاش' };
 /* الصلاحيات: إذا لم يُفعَّل نظام المستخدمين يعمل البرنامج كما كان (الكل مدير) */
 const usersOn = () => !!(db.users && db.users.length);
 const isAdmin = () => !usersOn() || (cu && cu.role === 'admin');
 const ROLES = { admin: 'مدير', acct: 'محاسب' };
 /* صلاحيات المحاسب: يختارها المدير لكل محاسب من نافذة «تعديل مستخدم». المدير له كل الصلاحيات دائماً */
 const PERMS = [
-  ['addMove', 'تسجيل الحركات (سحب، مكافأة، خصم، تسديد دين)'],
+  ['addMove', 'تسجيل الحركات (سحب، مكافأة، خصم، تسديد دين، دفع كاش)'],
   ['delMove', 'حذف الحركات'],
   ['editEmp', 'إضافة وتعديل الموظفين واستيراد Excel'],
   ['delEmp', 'حذف الموظفين وسجل الراتب'],
@@ -65,9 +65,9 @@ function setSalary(e, amount, from) { /* from فارغ = تصحيح الراتب
 function mstat(e, mo) {
   const m = db.moves.filter(x => x.emp === e.id && x.date.startsWith(mo));
   const s = t => m.filter(x => x.type === t).reduce((a, x) => a + x.amount, 0);
-  const w = s('withdraw'), d = s('deduct'), b = s('bonus'), r = s('repay');
+  const w = s('withdraw'), d = s('deduct'), b = s('bonus'), r = s('repay'), c = s('cash'); /* c = دفع كاش من الموظف: يقلل الدين فقط ولا يمسّ الراتب */
   const base = (worked(e, mo) ? salAt(e, mo) : 0) + b - w - d; /* قبل التسديد */
-  return { w, d, b, r, base, net: base - r, n: m.filter(x => x.type === 'withdraw').length };
+  return { w, d, b, r, c, base, net: base - r, n: m.filter(x => x.type === 'withdraw').length };
 }
 /* الدين المتبقي = الدين السابق + ما زاد من السحوبات عن الراتب (يُرحَّل للشهر التالي) − التسديدات */
 function stats(e) {
@@ -75,11 +75,11 @@ function stats(e) {
   let debt = 0;
   if (month >= since) {
     debt = e.debt0 || 0;
-    for (let mo = since; mo < month; mo = nextMonth(mo)) { const x = mstat(e, mo); debt = Math.max(0, debt + Math.max(0, -x.base) - x.r); }
+    for (let mo = since; mo < month; mo = nextMonth(mo)) { const x = mstat(e, mo); debt = Math.max(0, debt + Math.max(0, -x.base) - x.r - x.c); }
   }
   /* التسديد يُخصم من الراتب المتاح فقط، وما زاد عنه يُعدّ مبلغاً مدفوعاً نقداً من الموظف (مثلاً تسديد دين سحبٍ زاد عن الراتب في نفس الشهر) */
   const x = mstat(e, month), short = Math.max(0, -x.base);
-  return { ...x, net: Math.max(0, x.base - x.r), prev: debt, short, debt: Math.max(0, debt + short - x.r) };
+  return { ...x, net: Math.max(0, x.base - x.r), prev: debt, short, debt: Math.max(0, debt + short - x.r - x.c) };
 }
 function totals() {
   return active().reduce((t, e) => { const s = stats(e); t.sal += salAt(e, month); t.w += s.w; t.d += s.d; t.b += s.b; t.r += s.r; t.net += s.net; t.debt += s.debt; return t; }, { sal: 0, w: 0, d: 0, b: 0, r: 0, net: 0, debt: 0 });
@@ -257,9 +257,10 @@ function moveForm(empId) {
     { k: 'amount', l: 'المبلغ', t: 'number' }, { k: 'note', l: 'ملاحظة (اختياري)' }
   ], v => {
     if (!(+v.amount > 0) || !v.date) { notice('أدخل مبلغاً صحيحاً وتاريخاً'); return false; }
-    if (v.type === 'repay') { // لا يُقبل تسديد دين إلا إذا كان على الموظف دين، وبحدود المتبقي
+    if (v.type === 'repay' || v.type === 'cash') { // لا يُقبل تسديد دين إلا إذا كان على الموظف دين، وبحدود المتبقي
       const e = emp(+v.emp), left = statsAt(e, v.date.slice(0, 7)).debt; /* الدين المتبقي بما فيه ما زاد من السحوبات عن الراتب في نفس الشهر */
       if (left <= 0) { notice('لا يوجد دين على ' + e.name + ' في هذا الشهر، فلا يمكن تسجيل تسديد دين.'); return false; }
+      if (v.type === 'repay') { const avail = Math.max(0, mstat(e, v.date.slice(0, 7)).net); if (+v.amount > avail) { notice('التسديد من الراتب لا يزيد عن المتبقي من راتب ' + e.name + ' (' + avail.toLocaleString('en-US') + ' ' + db.settings.currency + '). سجّل الباقي بنوع «تسديد دين كاش».'); return false; } }
       if (+v.amount > left) { notice('المبلغ أكبر من الدين المتبقي على ' + e.name + ' (' + left.toLocaleString('en-US') + ' ' + db.settings.currency + ').'); return false; }
     }
     const add = () => { db.moves.push({ id: db.seq++, emp: +v.emp, type: v.type, date: v.date, time: v.time || '', amount: +v.amount, note: v.note, by: cu ? cu.name : '' }); save(); render(); };
@@ -338,13 +339,14 @@ function viewPayroll() {
   return `<div class="ph"><h1>${esc(db.settings.company)}</h1></div><h1>كشف رواتب ${monthName(month)}</h1><p class="sub">الراتب + المكافآت − السحوبات − الخصومات − تسديد الدين = صافي المستحق. ما زاد من السحوبات عن الراتب يُرحَّل كدين للشهر التالي</p>
   <div class="bar noprint"><button class="btn brass" onclick="payPrint()">طباعة الكشف</button><button class="btn alt" onclick="exportCsv()">تصدير Excel (CSV)</button></div>
   <div class="box"><table class="pt"><tr><th>الموظف</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>صافي المستحق</th><th>الدين المتبقي</th></tr>
-  ${paged('payroll', active()).map(e => { const s = stats(e); return `<tr><td><b>${esc(e.name)}</b> <button class="btn alt sm noprint" onclick="statement(${e.id})">قسيمة</button></td><td>${fmt(salAt(e, month))}</td><td>${fmt(s.b)}</td><td class="neg">${fmt(s.w)}</td><td>${fmt(s.d)}</td><td>${fmt(s.r)}${e.inst > 0 && s.prev > 0 && !s.r ? ` <button class="btn alt sm noprint" onclick="payInst(${e.id})">خصم القسط</button>` : ''}</td><td><b class="pos">${fmt(s.net)}</b></td><td class="${s.debt ? 'neg' : ''}">${fmt(s.debt)}</td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">لا يوجد موظفون</td></tr>'}
+  ${paged('payroll', active()).map(e => { const s = stats(e); return `<tr><td><b>${esc(e.name)}</b> <button class="btn alt sm noprint" onclick="statement(${e.id})">قسيمة</button></td><td>${fmt(salAt(e, month))}</td><td>${fmt(s.b)}</td><td class="neg">${fmt(s.w)}</td><td>${fmt(s.d)}</td><td>${fmt(s.r)}${s.c ? `<br><small style="color:var(--mut)">+ كاش ${fmt(s.c)}</small>` : ''}${e.inst > 0 && s.prev > 0 && !s.r ? ` <button class="btn alt sm noprint" onclick="payInst(${e.id})">خصم القسط</button>` : ''}</td><td><b class="pos">${fmt(s.net)}</b></td><td class="${s.debt ? 'neg' : ''}">${fmt(s.debt)}</td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">لا يوجد موظفون</td></tr>'}
   <tfoot><tr><td>الإجمالي</td><td>${fmt(t.sal)}</td><td>${fmt(t.b)}</td><td>${fmt(t.w)}</td><td>${fmt(t.d)}</td><td>${fmt(t.r)}</td><td>${fmt(t.net)}</td><td>${fmt(t.debt)}</td></tr></tfoot></table></div>${pager('payroll', active().length)}`;
 }
 function payInst(id) {
   if (!can('addMove')) return denied();
-  const e = emp(id), s = stats(e), td = today();
-  db.moves.push({ id: db.seq++, emp: id, type: 'repay', date: td.startsWith(month) ? td : month + '-01', time: nowT(), amount: Math.min(e.inst, s.prev), note: 'قسط شهري', by: cu ? cu.name : '' });
+  const e = emp(id), s = stats(e), td = today(), amt = Math.min(e.inst, s.prev, Math.max(0, s.net));
+  if (!(amt > 0)) { notice('لا يوجد راتب متبقٍ لخصم القسط منه. سجّل الدفع بنوع «تسديد دين كاش».'); return; }
+  db.moves.push({ id: db.seq++, emp: id, type: 'repay', date: td.startsWith(month) ? td : month + '-01', time: nowT(), amount: amt, note: 'قسط شهري', by: cu ? cu.name : '' });
   save(); render();
 }
 function exportCsv() {
@@ -392,7 +394,7 @@ const ANCSS = `.an{--ink:#12312f;--ink2:#1d4a46;--brass:#b8862b;--red:#b23a48;--
 .ac-per small{color:var(--mut);font-size:11px}.ac-per b{font-size:15px}.ac-per span{color:var(--brass);font-size:12px}
 .ac-debt{display:flex;align-items:center;justify-content:space-around;background:linear-gradient(180deg,#1a4744,#0f2b29);color:#fff;border-radius:14px;padding:16px 20px;margin-bottom:14px;border-bottom:5px solid var(--brass)}
 .ac-debt small{display:block;color:#9fb9b5;font-size:12px}.ac-debt b{font-size:22px}.ac-end b{color:#f3c978}.ac-arrow{font-size:30px;color:var(--brass)}
-.ac-tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:6px}
+.ac-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-bottom:6px}
 .ac-t{background:#fff;border:1px solid var(--line);border-right:5px solid var(--ink);border-radius:10px;padding:10px 12px}
 .ac-t.r{border-right-color:var(--red)}.ac-t.g{border-right-color:var(--green)}.ac-t.b{border-right-color:var(--brass)}
 .ac-t small{color:var(--mut);font-size:11px}.ac-t b{display:block;font-size:16px;margin-top:3px}.ac-t b i{font-style:normal;font-size:10px;color:var(--mut);margin-right:4px;font-weight:400}
@@ -409,7 +411,7 @@ const ANCSS = `.an{--ink:#12312f;--ink2:#1d4a46;--brass:#b8862b;--red:#b23a48;--
 .ac-row{display:grid;grid-template-columns:110px 96px 1fr 120px 130px;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid #edf2f1}.ac-row:last-child{border-bottom:0}
 .ac-dt small{display:block;color:var(--mut);font-size:11px}
 .ac-p{justify-self:start;font-size:12px;font-weight:700;border-radius:20px;padding:2px 12px}
-.ac-p.withdraw{background:#f7e3e6;color:var(--red)}.ac-p.deduct{background:#f5ead2;color:#8a6118}.ac-p.repay{background:#dde7f3;color:#2b5a8c}.ac-p.bonus{background:#dcefe6;color:var(--green)}
+.ac-p.withdraw{background:#f7e3e6;color:var(--red)}.ac-p.deduct{background:#f5ead2;color:#8a6118}.ac-p.cash{background:#e6e0f3;color:#5a3f8c}.ac-p.repay{background:#dde7f3;color:#2b5a8c}.ac-p.bonus{background:#dcefe6;color:var(--green)}
 .ac-nt{color:#4a625f;font-size:12.5px}.ac-am{font-weight:800;font-size:15px;text-align:left;font-variant-numeric:tabular-nums}.ac .pos{color:var(--green)}.ac .neg{color:var(--red)}
 .ac-rm{text-align:left;font-variant-numeric:tabular-nums;font-size:13px}.ac-rm small{display:block;color:var(--mut);font-size:10px}
 .ac-sig{margin-top:36px;display:flex;justify-content:space-between}.ac-sig span{width:200px;border-top:1px solid var(--ink);padding-top:6px;text-align:center;color:var(--mut);font-size:12px}`;
@@ -489,16 +491,16 @@ let aEmp = 0, aFrom = '', aTo = '';
 function acctData(id, from, to) {
   const e = emp(id); if (!e) return null;
   if (from > to) [from, to] = [to, from];
-  const rows = [], moves = [], tot = { sal: 0, b: 0, w: 0, d: 0, r: 0 };
+  const rows = [], moves = [], tot = { sal: 0, b: 0, w: 0, d: 0, r: 0, c: 0 };
   for (let mo = from, n = 0; mo <= to && n < 120; mo = nextMonth(mo), n++) {
     const wk = worked(e, mo), ms = db.moves.filter(x => x.emp === e.id && x.date.startsWith(mo)).sort(byDT);
     if (!wk && !ms.length) continue;
     const s = statsAt(e, mo), label = monthName(mo), sal = wk ? salAt(e, mo) : 0;
-    rows.push({ mo, label, sal, b: s.b, w: s.w, d: s.d, r: s.r, net: s.net, debt: s.debt });
-    tot.sal += sal; ['b', 'w', 'd', 'r'].forEach(k => tot[k] += s[k]);
+    rows.push({ mo, label, sal, b: s.b, w: s.w, d: s.d, r: s.r, c: s.c, net: s.net, debt: s.debt });
+    tot.sal += sal; ['b', 'w', 'd', 'r', 'c'].forEach(k => tot[k] += s[k]);
     let rem = sal; /* المتبقي من راتب الشهر بعد كل حركة (السالب = زيادة عن الراتب تُرحَّل ديناً) */
     ms.forEach(x => {
-      if (x.type === 'bonus') rem += x.amount; else if (x.type === 'repay') rem -= Math.min(x.amount, Math.max(0, rem)); else rem -= x.amount;
+      if (x.type === 'bonus') rem += x.amount; else if (x.type === 'cash') { /* كاش: لا يغيّر المتبقي من الراتب */ } else if (x.type === 'repay') rem -= Math.min(x.amount, Math.max(0, rem)); else rem -= x.amount;
       moves.push({ mo, label, date: x.date, time: x.time || '', type: x.type, amount: x.amount, note: x.note || '', by: x.by || '', rem });
     });
   }
@@ -508,7 +510,7 @@ function acctData(id, from, to) {
 }
 function acctHTML(D) {
   const cur = esc(D.currency), N = v => Number(v).toLocaleString('en-US');
-  const sg = { withdraw: '−', deduct: '−', repay: '−', bonus: '+' };
+  const sg = { withdraw: '−', deduct: '−', repay: '−', cash: '−', bonus: '+' };
   const tile = (t, v, c) => `<div class="ac-t ${c}"><small>${t}</small><b>${N(v)}<i>${cur}</i></b></div>`;
   const byMo = []; D.moves.forEach(x => { let g = byMo.find(g => g.mo === x.mo); if (!g) byMo.push(g = { mo: x.mo, label: x.label, list: [] }); g.list.push(x); });
   const mv = byMo.map(g => `<div class="ac-mo"><div class="ac-mh"><b>${g.label}</b><span>${g.list.length} حركة</span></div>` + g.list.map(x => `<div class="ac-row"><div class="ac-dt"><bdi dir="ltr">${esc(x.date)}</bdi>${x.time ? `<small><bdi dir="ltr">${esc(x.time)}</bdi></small>` : ''}</div><span class="ac-p ${x.type}">${T[x.type]}</span><div class="ac-nt">${esc(x.note) || '<span class="mut">—</span>'}</div><div class="ac-am ${x.type === 'bonus' ? 'pos' : 'neg'}">${sg[x.type]} ${N(x.amount)}</div><div class="ac-rm ${x.rem < 0 ? 'neg' : ''}"><small>المتبقي من الراتب</small>${N(x.rem)}</div></div>`).join('') + '</div>').join('');
@@ -517,7 +519,7 @@ function acctHTML(D) {
   <div class="ac-chips">${D.emp.job ? `<i>${esc(D.emp.job)}</i>` : ''}<i>الراتب الشهري: <b>${N(D.emp.salary)}</b></i>${D.emp.start ? `<i>باشر: <b><bdi dir="ltr">${esc(D.emp.start)}</bdi></b></i>` : ''}</div></div>
   <div class="ac-per"><small>الفترة</small><b>${monthName(D.from)}</b><span>إلى</span><b>${monthName(D.to)}</b><small style="margin-top:8px">تاريخ الإصدار <bdi dir="ltr">${D.printed}</bdi></small></div></div>
   <div class="ac-debt"><div><small>الدين في بداية الفترة</small><b>${N(D.opening)} ${cur}</b></div><div class="ac-arrow">←</div><div class="ac-end"><small>الدين في نهاية الفترة</small><b>${N(D.closing)} ${cur}</b></div></div>
-  <div class="ac-tiles">${tile('إجمالي الرواتب', D.tot.sal, 'b')}${tile('إجمالي المكافآت', D.tot.b, 'g')}${tile('إجمالي السحوبات', D.tot.w, 'r')}${tile('إجمالي الخصومات', D.tot.d, 'r')}${tile('إجمالي تسديد الدين', D.tot.r, 'g')}</div>
+  <div class="ac-tiles">${tile('إجمالي الرواتب', D.tot.sal, 'b')}${tile('إجمالي المكافآت', D.tot.b, 'g')}${tile('إجمالي السحوبات', D.tot.w, 'r')}${tile('إجمالي الخصومات', D.tot.d, 'r')}${tile('تسديد من الراتب', D.tot.r, 'g')}${D.tot.c ? tile('مدفوع كاش', D.tot.c, 'g') : ''}</div>
   <h2 class="ac-h">الملخص الشهري<small>المبالغ بالـ ${cur}</small></h2>
   ${D.rows.length ? `<table class="ac-tb"><thead><tr><th>الشهر</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>الصافي المستحق</th><th>الدين المتبقي</th></tr></thead><tbody>
   ${D.rows.map(r => `<tr><td>${r.label}</td><td>${an(r.sal)}</td><td>${an(r.b)}</td><td class="neg">${an(r.w)}</td><td>${an(r.d)}</td><td>${an(r.r)}</td><td><span class="ac-net">${N(r.net)}</span></td><td class="${r.debt ? 'neg' : ''}">${an(r.debt)}</td></tr>`).join('')}</tbody>
@@ -560,14 +562,25 @@ function waPhone(p) {
   return intl && d.length >= 9 && d.length <= 15 ? d : null;
 }
 function waText(D) {
-  const N = v => Number(v).toLocaleString('en-US'), c = D.currency;
-  const L = ['*' + D.company + '*', '*كشف حساب موظف*', '', 'الموظف: ' + D.emp.name, 'الفترة: ' + monthName(D.from) + ' إلى ' + monthName(D.to), '', 'الدين في بداية الفترة: ' + N(D.opening) + ' ' + c, ''];
-  D.rows.forEach(r => L.push('▪ ' + r.label + ': الراتب ' + N(r.sal) + (r.b ? ' | مكافآت ' + N(r.b) : '') + (r.w ? ' | سحوبات ' + N(r.w) : '') + (r.d ? ' | خصومات ' + N(r.d) : '') + (r.r ? ' | تسديد دين ' + N(r.r) : '') + ' | الصافي ' + N(r.net) + (r.debt ? ' | الدين ' + N(r.debt) : '')));
-  if (!D.rows.length) L.push('لا توجد أشهر عمل في هذه الفترة.');
-  L.push('', 'إجمالي السحوبات: ' + N(D.tot.w) + ' ' + c);
+  const N = v => Number(v).toLocaleString('en-US'), c = D.currency, LN = '------------------';
+  /* نص عادي بلا رموز خاصة (مثل ▪) لأن بعض أجهزة الأندرويد تعرضها علامة ؟ */
+  const L = ['*' + D.company + '*', '*كشف حساب موظف*', LN, 'الموظف: ' + D.emp.name, 'الفترة: ' + monthName(D.from) + ' إلى ' + monthName(D.to), '', 'الدين في بداية الفترة: ' + N(D.opening) + ' ' + c];
+  D.rows.forEach(r => {
+    L.push('', '*' + r.label + '*', 'الراتب: ' + N(r.sal) + ' ' + c);
+    if (r.b) L.push('المكافآت: ' + N(r.b) + ' ' + c);
+    if (r.w) L.push('السحوبات: ' + N(r.w) + ' ' + c);
+    if (r.d) L.push('الخصومات: ' + N(r.d) + ' ' + c);
+    if (r.r) L.push('تسديد دين من الراتب: ' + N(r.r) + ' ' + c);
+    if (r.c) L.push('تسديد دين كاش: ' + N(r.c) + ' ' + c);
+    L.push('الصافي المستحق: ' + N(r.net) + ' ' + c);
+    if (r.debt) L.push('الدين المتبقي: ' + N(r.debt) + ' ' + c);
+  });
+  if (!D.rows.length) L.push('', 'لا توجد أشهر عمل في هذه الفترة.');
+  L.push('', LN, 'إجمالي السحوبات: ' + N(D.tot.w) + ' ' + c);
   if (D.tot.d) L.push('إجمالي الخصومات: ' + N(D.tot.d) + ' ' + c);
   if (D.tot.b) L.push('إجمالي المكافآت: ' + N(D.tot.b) + ' ' + c);
-  if (D.tot.r) L.push('إجمالي تسديد الدين: ' + N(D.tot.r) + ' ' + c);
+  if (D.tot.r) L.push('إجمالي التسديد من الراتب: ' + N(D.tot.r) + ' ' + c);
+  if (D.tot.c) L.push('إجمالي المدفوع كاش: ' + N(D.tot.c) + ' ' + c);
   L.push('*الدين في نهاية الفترة: ' + N(D.closing) + ' ' + c + '*', '', 'للاستفسار يرجى مراجعة المحاسب.');
   return L.join('\n');
 }
