@@ -20,14 +20,28 @@ ipcMain.handle('load', () => {
   return null;
 });
 const backupDir = () => path.join(app.getPath('userData'), 'backups');
+/* نسخة احتياطية بعد كل عملية حفظ: ملف مستقل باسم التاريخ والوقت المحليين (لا يُكتب فوق ما قبله) */
+const KEEP_OPS = 150, KEEP_DAYS = 60;
+const pad2 = n => String(n).padStart(2, '0');
+const stamp = () => { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '_' + pad2(d.getHours()) + '-' + pad2(d.getMinutes()) + '-' + pad2(d.getSeconds()) + '-' + String(d.getMilliseconds()).padStart(3, '0'); };
+let lastSnap = '';
+/* التنظيف: يبقى آخر KEEP_OPS عملية كاملة، ومن الأقدم تبقى آخر نسخة من كل يوم (حتى KEEP_DAYS يوماً) */
+function rotateBackups() {
+  const dir = backupDir(), all = fs.readdirSync(dir).filter(x => /^data-.*\.json$/.test(x)).sort().reverse();
+  const keep = new Set(all.slice(0, KEEP_OPS)), days = new Set();
+  for (const x of all) { const day = x.slice(5, 15); if (!days.has(day) && days.size < KEEP_DAYS) { days.add(day); keep.add(x); } }
+  all.forEach(x => { if (!keep.has(x)) { try { fs.unlinkSync(path.join(dir, x)); } catch (e) {} } });
+  fs.readdirSync(dir).filter(x => /^before-restore-.*\.json$/.test(x)).sort().reverse().slice(10).forEach(x => { try { fs.unlinkSync(path.join(dir, x)); } catch (e) {} });
+}
 ipcMain.handle('save', (e, d) => {
   const json = JSON.stringify(d, null, 2);
   const tmpf = dataFile() + '.tmp'; fs.writeFileSync(tmpf, json); fs.renameSync(tmpf, dataFile()); /* كتابة ذرّية: لا يتلف الملف إذا انقطع التيار أثناء الحفظ */
-  try { // نسخة احتياطية يومية تلقائية (آخر 14 يوماً)
-    fs.mkdirSync(backupDir(), { recursive: true });
-    fs.writeFileSync(path.join(backupDir(), 'data-' + new Date().toISOString().slice(0, 10) + '.json'), json);
-    const old = fs.readdirSync(backupDir()).sort();
-    while (old.length > 14) fs.unlinkSync(path.join(backupDir(), old.shift()));
+  try {
+    if (json !== lastSnap) { /* لا تُكرَّر نسخة إذا لم يتغير شيء */
+      fs.mkdirSync(backupDir(), { recursive: true });
+      fs.writeFileSync(path.join(backupDir(), 'data-' + stamp() + '.json'), json);
+      lastSnap = json; rotateBackups();
+    }
   } catch (err) {}
   return true;
 });
@@ -38,9 +52,12 @@ ipcMain.handle('backup', async (e, d) => {
   if (r.canceled) return false; fs.writeFileSync(r.filePath, JSON.stringify(d, null, 2)); return true;
 });
 ipcMain.handle('restore', async () => {
-  const r = await dialog.showOpenDialog(win, { filters: [{ name: 'JSON', extensions: ['json'] }] }); refocus();
+  fs.mkdirSync(backupDir(), { recursive: true });
+  const r = await dialog.showOpenDialog(win, { defaultPath: backupDir(), filters: [{ name: 'JSON', extensions: ['json'] }] }); refocus();
   if (r.canceled) return null;
-  try { return JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch (e) { return null; }
+  let d; try { d = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch (e) { return null; }
+  try { if (fs.existsSync(dataFile())) fs.copyFileSync(dataFile(), path.join(backupDir(), 'before-restore-' + stamp() + '.json')); } catch (e) {} /* نسخة أمان من البيانات الحالية قبل الاستبدال */
+  return d;
 });
 ipcMain.handle('saveText', async (e, name, text) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: name }); refocus();

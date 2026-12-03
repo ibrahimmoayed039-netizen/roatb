@@ -1,4 +1,4 @@
-const DEF = () => ({ settings: { currency: 'د.ع', company: 'اسم المنشأة', alertPct: 80, pin: '', overMode: 'block' }, employees: [], moves: [], users: [], seq: 1 });
+const DEF = () => ({ settings: { currency: 'د.ع', company: 'اسم المنشأة', alertPct: 80, pin: '', overMode: 'block', showAnnual: false }, employees: [], moves: [], users: [], seq: 1 });
 let db = DEF();
 /* دمج القيم الافتراضية مع بيانات قديمة أو نسخة احتياطية ناقصة لتجنب الأعطال */
 function normDb(d) {
@@ -27,7 +27,22 @@ const T = { withdraw: 'سحب', deduct: 'خصم', bonus: 'مكافأة', repay: 
 const usersOn = () => !!(db.users && db.users.length);
 const isAdmin = () => !usersOn() || (cu && cu.role === 'admin');
 const ROLES = { admin: 'مدير', acct: 'محاسب' };
-function denied() { notice('هذا الإجراء للمدير فقط.'); return false; }
+/* صلاحيات المحاسب: يختارها المدير لكل محاسب من نافذة «تعديل مستخدم». المدير له كل الصلاحيات دائماً */
+const PERMS = [
+  ['addMove', 'تسجيل الحركات (سحب، مكافأة، خصم، تسديد دين)'],
+  ['delMove', 'حذف الحركات'],
+  ['editEmp', 'إضافة وتعديل الموظفين واستيراد Excel'],
+  ['delEmp', 'حذف الموظفين وسجل الراتب'],
+  ['payroll', 'عرض كشف الرواتب والقسائم وطباعتها'],
+  ['acct', 'عرض كشف حساب موظف'],
+  ['annual', 'عرض الكشف السنوي'],
+  ['settings', 'الإعدادات (اسم المنشأة والعملة والتنبيه)'],
+  ['backup', 'حفظ نسخة احتياطية وفتح مجلد النسخ التلقائية']
+];
+const PERM_DEF = { addMove: 1, payroll: 1, acct: 1, annual: 1 }; /* الافتراضي لمحاسب لم تُحدَّد صلاحياته */
+const can = k => isAdmin() || !!(cu && (cu.perms ? cu.perms[k] : PERM_DEF[k]));
+const permCount = u => PERMS.filter(([k]) => u.perms ? u.perms[k] : PERM_DEF[k]).length;
+function denied() { notice('ليست لديك صلاحية لهذا الإجراء.'); return false; }
 const emp = id => db.employees.find(e => e.id === id);
 const startMo = e => (e.start || '').slice(0, 7);
 const worked = (e, mo) => !startMo(e) || mo >= startMo(e); /* لا راتب قبل شهر المباشرة */
@@ -108,14 +123,14 @@ function payPrint() { printAll = true; render(); window.print(); printAll = fals
 /* ---------- نافذة النماذج ---------- */
 function form(title, fields, onOk) {
   const m = $('#modal');
-  m.innerHTML = `<div class="dlg"><h2>${title}</h2>` + fields.map(f => `<label>${f.l}</label>` + (f.opts
+  m.innerHTML = `<div class="dlg"><h2>${title}</h2>` + fields.map(f => f.head ? `<label style="margin-top:16px;color:#222"><b>${f.head}</b></label>` : f.chk ? `<label style="display:flex;align-items:center;gap:8px;margin:6px 0;color:inherit;font-size:14px"><input type="checkbox" id="f_${f.k}" ${f.v ? 'checked' : ''} style="width:auto;margin:0"> ${esc(f.l)}</label>` : `<label>${f.l}</label>` + (f.opts
     ? `<select id="f_${f.k}">${f.opts.map(o => `<option value="${o[0]}" ${o[0] == f.v ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`
     : `<input id="f_${f.k}" type="${f.t || 'text'}" value="${esc(f.v ?? '')}">`)).join('') +
     `<div class="act"><button class="btn" id="ok">حفظ</button><button class="btn alt" id="no">إلغاء</button></div></div>`;
   m.classList.add('on');
   $('#no').onclick = () => m.classList.remove('on');
   $('#ok').onclick = () => {
-    const v = {}; fields.forEach(f => v[f.k] = $('#f_' + f.k).value.trim());
+    const v = {}; fields.forEach(f => { if (f.head) return; v[f.k] = f.chk ? $('#f_' + f.k).checked : $('#f_' + f.k).value.trim(); });
     if (onOk(v) !== false) m.classList.remove('on');
   };
   const first = m.querySelector('input,select'); if (first) first.focus();
@@ -123,7 +138,7 @@ function form(title, fields, onOk) {
 
 /* ---------- الموظفون ---------- */
 function empForm(id) {
-  if (!isAdmin()) return denied();
+  if (!can('editEmp')) return denied();
   const e = id ? emp(id) : {};
   form(id ? 'تعديل بيانات الموظف' : 'إضافة موظف', [
     { k: 'name', l: 'اسم الموظف', v: e.name }, { k: 'job', l: 'الوظيفة', v: e.job },
@@ -153,7 +168,7 @@ function salHistory(id) {
   m.classList.add('on'); $('#no').onclick = () => m.classList.remove('on');
 }
 async function delSal(id, from) {
-  if (!isAdmin()) return denied();
+  if (!can('delEmp')) return denied();
   const e = emp(id); if (!e || !await notice('حذف هذا السطر؟ سيعود راتب أشهره إلى السطر الذي قبله.', true)) return;
   e.sals = e.sals.filter(x => x.from !== from); e.salary = e.sals[e.sals.length - 1].amount;
   if (e.sals.length === 1) { e.salary = e.sals[0].amount; delete e.sals; }
@@ -177,7 +192,7 @@ function parseStart(v) {
   return '';
 }
 async function importEmps() {
-  if (!isAdmin()) return denied();
+  if (!can('editEmp')) return denied();
   const r = await api.importExcel(); if (!r) return;
   if (r.error) { notice('تعذرت قراءة الملف: ' + r.error); return; }
   let rows = r.rows.filter(a => a.some(c => String(c).trim() !== ''));
@@ -223,13 +238,14 @@ async function importEmps() {
 }
 
 async function delEmp(id) {
-  if (!isAdmin()) return denied();
+  if (!can('delEmp')) return denied();
   if (!await notice('حذف الموظف مع كل سحوباته؟', true)) return;
   db.employees = db.employees.filter(e => e.id !== id); db.moves = db.moves.filter(m => m.emp !== id); save(); render();
 }
 
 /* ---------- الحركات ---------- */
 function moveForm(empId) {
+  if (!can('addMove')) return denied();
   const list = active(); /* الموظف المحدد يُضاف للقائمة حتى لو لم يبدأ عمله بعد في الشهر المعروض، لئلا تُسجَّل الحركة على موظف آخر */
   if (empId && emp(empId) && !list.some(e => e.id === empId)) list.push(emp(empId));
   if (!list.length) { notice('أضف موظفاً أولاً'); return; }
@@ -260,8 +276,9 @@ function moveForm(empId) {
     add();
   });
 }
-async function delMove(id) { if (!isAdmin()) return denied(); if (await notice('حذف هذه الحركة؟', true)) { db.moves = db.moves.filter(m => m.id !== id); save(); render(); } }
+async function delMove(id) { if (!can('delMove')) return denied(); if (await notice('حذف هذه الحركة؟', true)) { db.moves = db.moves.filter(m => m.id !== id); save(); render(); } }
 function statement(id) {
+  if (!can('payroll')) return denied();
   const e = emp(id), s = stats(e);
   const rows = db.moves.filter(x => x.emp === id && x.date.startsWith(month)).sort(byDT);
   const m = $('#modal');
@@ -303,19 +320,19 @@ function viewDash() {
 const empList = () => db.employees.filter(e => !fq || (e.name + ' ' + (e.job || '')).includes(fq));
 function viewEmps() {
   return `<h1>الموظفون</h1><p class="sub">بيانات الموظفين ورواتبهم الأساسية</p>
-  <div class="bar">${isAdmin() ? `<button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button>` : ''}<input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;pages.emps=1;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
+  <div class="bar">${can('editEmp') ? `<button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button>` : ''}<input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;pages.emps=1;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
   <div class="box"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الهاتف</th><th>الراتب</th><th>الدين المتبقي</th><th>الحالة</th><th></th></tr>
   ${paged('emps', empList()).map(e => `<tr><td><b>${esc(e.name)}</b>${e.start ? `<br><small style="color:var(--mut)">باشر: <bdi dir="ltr">${esc(e.start)}</bdi></small>` : ''}</td><td>${esc(e.job)}</td><td>${esc(e.phone)}</td><td>${fmt(salAt(e, month))}</td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
-  <td>${e.active === false ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> <button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> ${isAdmin() ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> <button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
+  <td>${e.active === false || !can('addMove') ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}${can('payroll') ? `<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> ` : ''}${can('acct') ? `<button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> ` : ''}${can('editEmp') ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> ` : ''}${can('delEmp') ? `<button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
 }
 function viewMoves() {
   const rows = db.moves.filter(m => m.date.startsWith(month) && (!fEmp || m.emp == fEmp) && (!fType || m.type === fType)).sort((a, b) => byDT(b, a));
   return `<h1>السحوبات والحركات</h1><p class="sub">${monthName(month)} — سحوبات وخصومات ومكافآت</p>
-  <div class="bar"><button class="btn" onclick="moveForm()">تسجيل سحب / حركة</button>
+  <div class="bar">${can('addMove') ? '<button class="btn" onclick="moveForm()">تسجيل سحب / حركة</button>' : ''}
   <select onchange="fEmp=this.value;pages.moves=1;render()"><option value="">كل الموظفين</option>${db.employees.map(e => `<option value="${e.id}" ${fEmp == e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
   <select onchange="fType=this.value;pages.moves=1;render()"><option value="">كل الأنواع</option>${Object.entries(T).map(([k, v]) => `<option value="${k}" ${fType === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
   <div class="box"><table><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th>${usersOn() ? '<th>سجّلها</th>' : ''}<th></th></tr>
-  ${paged('moves', rows).map(r => `<tr><td>${dtx(r)}</td><td>${esc(emp(r.emp)?.name)}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td><td>${esc(r.note)}</td>${usersOn() ? `<td>${esc(r.by)}</td>` : ''}<td>${isAdmin() ? `<button class="btn del sm" onclick="delMove(${r.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا توجد حركات في هذا الشهر</td></tr>'}</table></div>${pager('moves', rows.length)}`;
+  ${paged('moves', rows).map(r => `<tr><td>${dtx(r)}</td><td>${esc(emp(r.emp)?.name)}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td><td>${esc(r.note)}</td>${usersOn() ? `<td>${esc(r.by)}</td>` : ''}<td>${can('delMove') ? `<button class="btn del sm" onclick="delMove(${r.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا توجد حركات في هذا الشهر</td></tr>'}</table></div>${pager('moves', rows.length)}`;
 }
 function viewPayroll() {
   const t = totals();
@@ -326,6 +343,7 @@ function viewPayroll() {
   <tfoot><tr><td>الإجمالي</td><td>${fmt(t.sal)}</td><td>${fmt(t.b)}</td><td>${fmt(t.w)}</td><td>${fmt(t.d)}</td><td>${fmt(t.r)}</td><td>${fmt(t.net)}</td><td>${fmt(t.debt)}</td></tr></tfoot></table></div>${pager('payroll', active().length)}`;
 }
 function payInst(id) {
+  if (!can('addMove')) return denied();
   const e = emp(id), s = stats(e), td = today();
   db.moves.push({ id: db.seq++, emp: id, type: 'repay', date: td.startsWith(month) ? td : month + '-01', time: nowT(), amount: Math.min(e.inst, s.prev), note: 'قسط شهري', by: cu ? cu.name : '' });
   save(); render();
@@ -533,21 +551,22 @@ function licBadge() {
 
 function viewSettings() {
   return `<h1>الإعدادات</h1><p class="sub">التفعيل وبيانات المنشأة والنسخ الاحتياطي</p>
-  ${viewLicense()}
-  <div class="set"><h3>بيانات الكشف</h3><label>اسم المنشأة (يظهر في الطباعة)</label><input id="s_co" value="${esc(db.settings.company)}">
+  ${isAdmin() ? viewLicense() : ''}
+  ${can('settings') ? `<div class="set"><h3>بيانات الكشف</h3><label>اسم المنشأة (يظهر في الطباعة)</label><input id="s_co" value="${esc(db.settings.company)}">
   <label style="margin-top:12px;display:block">العملة</label><input id="s_cur" value="${esc(db.settings.currency)}">
   <label style="margin-top:12px;display:block">تنبيه عند وصول السحب إلى (% من الراتب)</label><input id="s_al" type="number" min="1" max="100" value="${AL()}">
   <label style="margin-top:12px;display:block">عند سحب مبلغ أكبر من المتبقي من الراتب</label><select id="s_over"><option value="block">منع السحب</option><option value="debt" ${db.settings.overMode === 'debt' ? 'selected' : ''}>السماح بعد تأكيد، وتسجيل الفرق ديناً</option></select>
-  <div class="act" style="margin-top:16px"><button class="btn" onclick="saveSettings()">حفظ الإعدادات</button></div></div>
-  <div class="set"><h3>النسخ الاحتياطي</h3><div class="bar"><button class="btn alt" onclick="api.backup(db)">حفظ نسخة احتياطية</button><button class="btn alt" onclick="restore()">استرجاع نسخة</button></div>
+  <label style="margin-top:12px;display:block">إظهار تبويب «الكشف السنوي» في القائمة</label><select id="s_ann"><option value="0">مخفي</option><option value="1" ${db.settings.showAnnual ? 'selected' : ''}>ظاهر</option></select>
+  <div class="act" style="margin-top:16px"><button class="btn" onclick="saveSettings()">حفظ الإعدادات</button></div></div>` : ''}
+  ${can('backup') ? `<div class="set"><h3>النسخ الاحتياطي</h3><div class="bar"><button class="btn alt" onclick="api.backup(db)">حفظ نسخة احتياطية</button>${isAdmin() ? '<button class="btn alt" onclick="restore()">استرجاع نسخة</button>' : ''}</div>
   <div class="bar" style="margin-top:12px"><button class="btn alt" onclick="api.openBackups()">فتح مجلد النسخ التلقائية</button></div>
-  <p class="note">يُحفظ تلقائياً كل يوم نسخة من البيانات (آخر 14 يوماً). خذ نسخة يدوية أيضاً قبل تغيير الجهاز أو إعادة تثبيت ويندوز.</p></div>
+  <p class="note">تُحفظ تلقائياً نسخة بعد كل عملية (آخر 150 عملية، وآخر نسخة من كل يوم حتى 60 يوماً). خذ نسخة يدوية أيضاً قبل تغيير الجهاز أو إعادة تثبيت ويندوز.</p></div>` : ''}
   ${viewUsers()}
-  <div class="set"><h3>قفل البرنامج</h3><label>رمز الدخول (4 أرقام أو أكثر)</label><input id="s_pin" type="password" inputmode="numeric" placeholder="${db.settings.pin ? 'القفل مفعّل — اكتب رمزاً جديداً أو اتركه فارغاً لإلغائه' : 'غير مفعّل'}">
+  ${isAdmin() ? `<div class="set"><h3>قفل البرنامج</h3><label>رمز الدخول (4 أرقام أو أكثر)</label><input id="s_pin" type="password" inputmode="numeric" placeholder="${db.settings.pin ? 'القفل مفعّل — اكتب رمزاً جديداً أو اتركه فارغاً لإلغائه' : 'غير مفعّل'}">
   <div class="act" style="margin-top:14px"><button class="btn" onclick="setPin()">حفظ الرمز</button></div>
-  <p class="note">القفل يمنع فتح البرنامج بدون الرمز، لكنه لا يشفّر ملف البيانات نفسه. عند تفعيل المستخدمين تُستبدل شاشة الرمز بشاشة تسجيل الدخول.</p></div>`;
+  <p class="note">القفل يمنع فتح البرنامج بدون الرمز، لكنه لا يشفّر ملف البيانات نفسه. عند تفعيل المستخدمين تُستبدل شاشة الرمز بشاشة تسجيل الدخول.</p></div>` : ''}`;
 }
-function saveSettings() { if (!isAdmin()) return denied(); db.settings.company = $('#s_co').value.trim(); db.settings.currency = $('#s_cur').value.trim() || 'د.ع'; db.settings.alertPct = +$('#s_al').value || 80; db.settings.overMode = $('#s_over').value; save(); render(); }
+function saveSettings() { if (!can('settings')) return denied(); db.settings.company = $('#s_co').value.trim(); db.settings.currency = $('#s_cur').value.trim() || 'د.ع'; db.settings.alertPct = +$('#s_al').value || 80; db.settings.overMode = $('#s_over').value; db.settings.showAnnual = $('#s_ann').value === '1'; save(); render(); }
 const hash = s => { let h = 5381; for (const c of s + 'ws') h = ((h * 33) ^ c.charCodeAt(0)) | 0; return String(h >>> 0); };
 async function setPin() {
   if (!isAdmin()) return denied();
@@ -599,10 +618,10 @@ function viewUsers() {
   <div class="act" style="margin-top:12px"><button class="btn" onclick="enableUsers()">تفعيل المستخدمين</button></div></div>`;
   return `<div class="set"><h3>المستخدمون والصلاحيات</h3>
   <table><tr><th>الاسم</th><th>اسم الدخول</th><th>الصلاحية</th><th>الحالة</th><th></th></tr>
-  ${db.users.map(u => `<tr><td><b>${esc(u.name)}</b></td><td><bdi dir="ltr">${esc(u.user)}</bdi></td><td>${ROLES[u.role]}</td><td>${u.active === false ? 'موقوف' : 'فعّال'}</td>
+  ${db.users.map(u => `<tr><td><b>${esc(u.name)}</b></td><td><bdi dir="ltr">${esc(u.user)}</bdi></td><td>${ROLES[u.role]}${u.role === 'acct' ? ` <span class="mut">(${permCount(u)} من ${PERMS.length} صلاحيات)</span>` : ''}</td><td>${u.active === false ? 'موقوف' : 'فعّال'}</td>
   <td><button class="btn alt sm" onclick="userForm(${u.id})">تعديل</button> <button class="btn del sm" onclick="delUser(${u.id})">حذف</button></td></tr>`).join('')}</table>
   <div class="act" style="margin-top:12px"><button class="btn" onclick="userForm()">إضافة مستخدم</button></div>
-  <p class="note">المدير: كل الصلاحيات (الموظفون، الحذف، الإعدادات، النسخ الاحتياطي، المستخدمون). المحاسب: تسجيل الحركات وعرض اللوحة والكشوفات والطباعة فقط، دون تعديل الموظفين أو حذف أي شيء أو فتح الإعدادات.</p></div>`;
+  <p class="note">المدير: كل الصلاحيات (الموظفون، الحذف، الإعدادات، النسخ الاحتياطي، المستخدمون). المحاسب: تختار أنت صلاحياته من زر «تعديل» (الافتراضي: تسجيل الحركات وعرض الكشوفات). الاسترجاع وإدارة المستخدمين وقفل البرنامج والتفعيل للمدير فقط.</p></div>`;
 }
 function enableUsers() {
   form('تفعيل المستخدمين — إنشاء حساب المدير', [
@@ -625,7 +644,9 @@ function userForm(id) {
     { k: 'name', l: 'الاسم', v: u.name }, { k: 'user', l: 'اسم الدخول', v: u.user },
     { k: 'pass', l: id ? 'كلمة مرور جديدة (اتركها فارغة بلا تغيير)' : 'كلمة المرور (4 أحرف على الأقل)', t: 'password' },
     { k: 'role', l: 'الصلاحية', v: u.role || 'acct', opts: Object.entries(ROLES) },
-    { k: 'active', l: 'الحالة', v: u.active === false ? '0' : '1', opts: [['1', 'فعّال'], ['0', 'موقوف']] }
+    { k: 'active', l: 'الحالة', v: u.active === false ? '0' : '1', opts: [['1', 'فعّال'], ['0', 'موقوف']] },
+    { head: 'صلاحيات المحاسب (تُطبَّق على المحاسب فقط، والمدير له كل الصلاحيات)' },
+    ...PERMS.map(([k, l]) => ({ k: 'p_' + k, l, chk: true, v: u.perms ? !!u.perms[k] : !!PERM_DEF[k] }))
   ], v => {
     if (!v.name || !v.user) { notice('الاسم واسم الدخول مطلوبان'); return false; }
     if (db.users.some(x => x.id !== id && x.user.toLowerCase() === v.user.toLowerCase())) { notice('اسم الدخول مستخدم من قبل'); return false; }
@@ -636,6 +657,7 @@ function userForm(id) {
     (async () => {
       const o = id ? u : { id: db.seq++, salt: newSalt() };
       Object.assign(o, { name: v.name, user: v.user, role: v.role, active: act });
+      if (v.role === 'acct') o.perms = Object.fromEntries(PERMS.map(([k]) => [k, !!v['p_' + k]])); else delete o.perms;
       if (v.pass) { o.salt = newSalt(); o.pass = await hpw(v.pass, o.salt); }
       if (!id) db.users.push(o);
       save(); $('#modal').classList.remove('on'); render();
@@ -671,14 +693,15 @@ function logout() { cu = null; tab = 'dash'; $('#' + 'dash').innerHTML = ''; doc
 async function restore() {
   if (!isAdmin()) return denied();
   const d = await api.restore();
-  if (!d || !d.employees || !d.moves) { notice('الملف غير صالح'); return; }
+  if (!d || !Array.isArray(d.employees) || !Array.isArray(d.moves)) { notice('الملف غير صالح'); return; }
   if (await notice('سيتم استبدال البيانات الحالية. هل تريد المتابعة؟', true)) { db = normDb(d); if (usersOn()) { cu = null; document.querySelectorAll('main section').forEach(x => x.innerHTML = ''); loginScreen(); } save(); render(); }
 }
 
 const views = { dash: viewDash, emps: viewEmps, moves: viewMoves, payroll: viewPayroll, acct: viewAcct, annual: viewAnnual, settings: viewSettings, about: viewAbout };
 function render() {
-  if (tab === 'settings' && !isAdmin()) tab = 'dash';
-  document.querySelectorAll('#tabs button[data-t="settings"]').forEach(b => b.style.display = isAdmin() ? '' : 'none');
+  const tabOk = t => t === 'settings' ? (can('settings') || can('backup')) : t === 'annual' ? (!!db.settings.showAnnual && can('annual')) : (t === 'payroll' || t === 'acct') ? can(t) : true;
+  if (!tabOk(tab)) tab = 'dash';
+  document.querySelectorAll('#tabs button').forEach(b => b.style.display = tabOk(b.dataset.t) ? '' : 'none');
   const ub = $('#userbadge'); if (ub) ub.innerHTML = usersOn() && cu ? `<span>${esc(cu.name)} — ${ROLES[cu.role]}</span><button class="btn alt sm" onclick="logout()">تسجيل الخروج</button>` : '';
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === tab));
