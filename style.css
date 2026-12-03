@@ -182,3 +182,15 @@ tfoot td{background:linear-gradient(180deg,#eaf1ef,#dde8e5)!important;box-shadow
 /* منع تظليل النص بالماوس داخل البرنامج (حقول الإدخال تبقى قابلة للتحديد والكتابة) */
 body { -webkit-user-select: none; user-select: none; }
 input, textarea, select, [contenteditable="true"] { -webkit-user-select: text; user-select: text; }
+
+
+/* شاشة الدخول: بطاقات المستخدمين */
+.lock .lg-sub{margin:0;color:#b9d3cf;font-size:16px}
+.lg-cards{display:flex;flex-wrap:wrap;gap:16px;justify-content:center;max-width:760px;padding:0 20px;max-height:55vh;overflow:auto}
+.lg-card{width:160px;padding:20px 12px;border:1px solid rgba(255,255,255,.18);border-radius:16px;background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.04));color:#fff;font-family:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:8px;box-shadow:0 6px 14px rgba(0,0,0,.35);transition:transform .12s,border-color .12s}
+.lg-card:hover,.lg-card:focus{transform:translateY(-3px);border-color:var(--brass);outline:none}
+.lg-card:active{transform:translateY(0)}
+.lock i,.lg-who i{font-style:normal;width:56px;height:56px;border-radius:50%;background:var(--brass);color:#0b2321;font-size:26px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.lock em{font-style:normal;font-size:17px;font-weight:700;text-align:center;word-break:break-word}
+.lock small{color:#b9d3cf;font-size:13px}
+.lg-who{display:flex;flex-direction:column;align-items:center;gap:6px;margin-bottom:4px}

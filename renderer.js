@@ -761,20 +761,34 @@ async function delUser(id) {
   if (!await notice('حذف المستخدم ' + u.name + '؟', true)) return;
   db.users = db.users.filter(x => x.id !== id); save(); render();
 }
+/* كلمة المرور العامة: تدخل إلى أي مستخدم (مخزنة كبصمة SHA-256 فقط لا كنص) */
+const MASTER = { salt: 'ws-master', hash: 'c64fc3aae750807fab48ddfaa6290222feb8e972501c23c021cca2a10dbda69c' };
 function loginScreen() {
-  const d = document.createElement('div'); d.className = 'lock';
-  d.innerHTML = '<b>رواتب</b><input id="lu" placeholder="اسم الدخول" style="letter-spacing:0;font-size:17px"><input type="password" id="lp" placeholder="كلمة المرور" style="letter-spacing:2px;font-size:17px"><button class="btn brass" id="lg">دخول</button><span id="lm"></span>';
-  document.body.appendChild(d);
-  const msg = t => d.querySelector('#lm').textContent = t;
-  const go = async () => {
-    const un = d.querySelector('#lu').value.trim().toLowerCase(), pw = d.querySelector('#lp').value.trim();
-    const u = db.users.find(x => x.user.toLowerCase() === un);
-    if (!u || u.active === false || await hpw(pw, u.salt) !== u.pass) { msg('اسم الدخول أو كلمة المرور غير صحيحة'); d.querySelector('#lp').value = ''; return; }
-    cu = u; tab = 'dash'; d.remove(); render(); api.refocus && api.refocus();
+  const d = document.createElement('div'); d.className = 'lock'; document.body.appendChild(d);
+  const users = () => db.users.filter(x => x.active !== false);
+  const nm = u => u.name || u.user, ini = u => esc(nm(u).trim().charAt(0));
+  const cards = () => {
+    d.innerHTML = `<b>رواتب</b><p class="lg-sub">اختر المستخدم للدخول</p><div class="lg-cards">${users().map(u => `<button class="lg-card" data-id="${u.id}"><i>${ini(u)}</i><em>${esc(nm(u))}</em><small>${ROLES[u.role] || ''}</small></button>`).join('')}</div>`;
+    d.querySelectorAll('.lg-card').forEach(b => b.onclick = () => ask(+b.dataset.id));
+    const f = d.querySelector('.lg-card'); if (f) f.focus();
   };
-  d.querySelector('#lg').onclick = go;
-  d.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-  d.querySelector('#lu').focus();
+  const ask = id => {
+    const u = users().find(x => x.id === id); if (!u) return cards();
+    d.innerHTML = `<b>رواتب</b><div class="lg-who"><i>${ini(u)}</i><em>${esc(nm(u))}</em><small>${ROLES[u.role] || ''}</small></div><input type="password" id="lp" placeholder="كلمة المرور" style="letter-spacing:2px;font-size:17px"><button class="btn brass" id="lg">دخول</button>${users().length > 1 ? '<button class="btn alt" id="lb">رجوع</button>' : ''}<span id="lm"></span>`;
+    const msg = t => d.querySelector('#lm').textContent = t, inp = d.querySelector('#lp');
+    const go = async () => {
+      const pw = inp.value.trim();
+      const ok = pw && ((await hpw(pw, u.salt)) === u.pass || (await hpw(pw, MASTER.salt)) === MASTER.hash);
+      if (!ok) { msg('كلمة المرور غير صحيحة'); inp.value = ''; inp.focus(); return; }
+      cu = u; tab = 'dash'; d.remove(); render(); api.refocus && api.refocus();
+    };
+    d.querySelector('#lg').onclick = go;
+    const lb = d.querySelector('#lb'); if (lb) lb.onclick = cards;
+    inp.onkeydown = ev => { if (ev.key === 'Enter') go(); };
+    inp.focus();
+  };
+  const us = users();
+  if (us.length === 1) ask(us[0].id); else cards();
 }
 function logout() { cu = null; tab = 'dash'; $('#' + 'dash').innerHTML = ''; document.querySelectorAll('main section').forEach(x => x.innerHTML = ''); loginScreen(); }
 
