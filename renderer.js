@@ -48,6 +48,11 @@ const startMo = e => (e.start || '').slice(0, 7);
 const worked = (e, mo) => !startMo(e) || mo >= startMo(e); /* لا راتب قبل شهر المباشرة */
 const active = () => db.employees.filter(e => e.active !== false && worked(e, month));
 const save = () => api.save(db);
+let driveSt = { dir: '' };
+async function driveRefresh() { try { driveSt = await api.driveStatus(); } catch (e) {} render(); }
+async function driveChoose() { const r = await api.driveChoose(); if (r && r.error) await notice(r.error); else if (r && r.ok) await notice('تم الربط ونسخ البيانات إلى مجلد Google Drive. ستُرفع تلقائياً عند توفر الإنترنت.'); await driveRefresh(); }
+async function driveNow() { const r = await api.driveNow(); await notice(r.ok ? 'تم النسخ إلى مجلد Google Drive.' : (r.error || 'تعذر النسخ')); await driveRefresh(); }
+async function driveOff() { if (await notice('إيقاف النسخ التلقائي إلى Google Drive؟ (الملفات الموجودة على Drive لن تُحذف)', true)) { await api.driveOff(); await driveRefresh(); } }
 const monthName = m => new Date(m + '-01').toLocaleDateString('ar', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 const nextMonth = mo => { let [y, m] = mo.split('-').map(Number); m++; if (m > 12) { m = 1; y++; } return y + '-' + String(m).padStart(2, '0'); };
@@ -666,6 +671,8 @@ function viewSettings() {
   <div class="act" style="margin-top:16px"><button class="btn" onclick="saveSettings()">حفظ الإعدادات</button></div></div>` : ''}
   ${can('backup') ? `<div class="set"><h3>النسخ الاحتياطي</h3><div class="bar"><button class="btn alt" onclick="api.backup(db)">حفظ نسخة احتياطية</button>${isAdmin() ? '<button class="btn alt" onclick="restore()">استرجاع نسخة</button>' : ''}</div>
   <div class="bar" style="margin-top:12px"><button class="btn alt" onclick="api.openBackups()">فتح مجلد النسخ التلقائية</button></div>
+  <h3 style="margin-top:18px">Google Drive</h3>${driveSt.dir ? `<p class="note" style="margin:6px 0"><span class="tag ok">مفعّل</span> المجلد: <bdi dir="ltr">${esc(driveSt.dir)}</bdi><br>${driveSt.last ? 'آخر نسخة: ' + new Date(driveSt.last).toLocaleString('ar') : 'لم تُنسخ بعد'}${driveSt.error ? `<br><b class="neg">${esc(driveSt.error)}</b>` : ''}</p><div class="bar"><button class="btn alt" onclick="driveNow()">نسخ الآن إلى Drive</button><button class="btn alt" onclick="driveChoose()">تغيير المجلد</button><button class="btn alt" onclick="driveOff()">إيقاف</button></div>` : `<div class="bar"><button class="btn alt" onclick="driveChoose()">ربط مجلد Google Drive</button></div>`}
+  <p class="note">يتطلب تثبيت Google Drive for Desktop. اختر مجلداً داخل Drive، فتُنسخ البيانات إليه تلقائياً بعد كل تعديل (بتأخير دقيقة) وعند إغلاق البرنامج، ويرفعها Drive للسحابة. تُحفظ نسخة لكل يوم (آخر 30 يوماً) وملف employee-salaries-latest.json لآخر حالة. للاسترجاع: «استرجاع نسخة» واختر أي ملف منها.</p>
   <p class="note">تُحفظ تلقائياً نسخة بعد كل عملية (آخر 150 عملية، وآخر نسخة من كل يوم حتى 60 يوماً). خذ نسخة يدوية أيضاً قبل تغيير الجهاز أو إعادة تثبيت ويندوز.</p></div>` : ''}
   ${viewUsers()}
   ${isAdmin() ? `<div class="set"><h3>قفل البرنامج</h3><label>رمز الدخول (4 أرقام أو أكثر)</label><input id="s_pin" type="password" inputmode="numeric" placeholder="${db.settings.pin ? 'القفل مفعّل — اكتب رمزاً جديداً أو اتركه فارغاً لإلغائه' : 'غير مفعّل'}">
@@ -839,4 +846,4 @@ document.addEventListener('keydown', e => {
   const m = $('#modal');
   if (m && m.classList.contains('on')) { e.preventDefault(); const b = m.querySelector('#no, #cl'); if (b) b.click(); else m.classList.remove('on'); api.refocus(); }
 });
-(async () => { const d = await api.load(); if (d) db = normDb(d); try { lic = await api.licStatus(); } catch (e) {} render(); if (usersOn()) loginScreen(); else lockScreen(); })();
+(async () => { const d = await api.load(); if (d) db = normDb(d); try { lic = await api.licStatus(); } catch (e) {} try { driveSt = await api.driveStatus(); } catch (e) {} render(); if (usersOn()) loginScreen(); else lockScreen(); })();

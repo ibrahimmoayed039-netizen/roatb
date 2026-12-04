@@ -43,8 +43,47 @@ ipcMain.handle('save', (e, d) => {
       lastSnap = json; rotateBackups();
     }
   } catch (err) {}
+  driveSchedule(json);
   return true;
 });
+
+/* ---------- نسخة احتياطية على Google Drive ----------
+   الطريقة: مجلد داخل Google Drive for Desktop يُختار مرة واحدة، وتُنسخ البيانات إليه تلقائياً فيرفعها Drive للسحابة.
+   (بدون حساب أو ربط API: لا مفاتيح ولا صلاحيات إضافية) */
+const driveCfg = () => path.join(app.getPath('userData'), 'drive.json');
+const driveDir = () => { try { return JSON.parse(fs.readFileSync(driveCfg(), 'utf8')).dir || ''; } catch (e) { return ''; } };
+let driveLast = { time: 0, error: '' }, drivePending = null, driveTimer = null;
+function driveCopy(json) {
+  const dir = driveDir(); if (!dir) return { ok: false, error: 'لم يُحدَّد مجلد Google Drive' };
+  try {
+    if (!fs.existsSync(dir)) throw new Error('المجلد غير موجود حالياً. تأكد أن Google Drive for Desktop يعمل ثم أعد المحاولة.');
+    const day = stamp().slice(0, 10);
+    fs.writeFileSync(path.join(dir, 'employee-salaries-' + day + '.json'), json); /* نسخة لكل يوم (تُكتب فوق نسخة نفس اليوم) */
+    fs.writeFileSync(path.join(dir, 'employee-salaries-latest.json'), json);
+    fs.readdirSync(dir).filter(x => /^employee-salaries-\d{4}-\d\d-\d\d\.json$/.test(x)).sort().reverse().slice(30).forEach(x => { try { fs.unlinkSync(path.join(dir, x)); } catch (e) {} }); /* آخر 30 يوماً */
+    driveLast = { time: Date.now(), error: '' }; return { ok: true };
+  } catch (err) { driveLast = { time: driveLast.time, error: err.message }; return { ok: false, error: err.message }; }
+}
+function driveSchedule(json) { /* تأخير دقيقة بعد آخر حفظ حتى لا يُرفع الملف مع كل ضغطة */
+  if (!driveDir()) return;
+  drivePending = json; clearTimeout(driveTimer);
+  driveTimer = setTimeout(() => { const j = drivePending; drivePending = null; if (j) driveCopy(j); }, 60000);
+}
+app.on('before-quit', () => { if (drivePending) { driveCopy(drivePending); drivePending = null; } });
+const driveGuess = () => { /* يحاول إيجاد مجلد Google Drive الشائع ليفتح النافذة عليه */
+  const c = [path.join(app.getPath('home'), 'Google Drive'), path.join(app.getPath('home'), 'My Drive')];
+  if (process.platform === 'win32') for (const L of 'GHIJKLMNOPQRSTUVWXYZDEF') c.push(L + ':\\My Drive');
+  return c.find(x => { try { return fs.existsSync(x); } catch (e) { return false; } }) || app.getPath('home');
+};
+ipcMain.handle('driveStatus', () => ({ dir: driveDir(), last: driveLast.time, error: driveLast.error }));
+ipcMain.handle('driveChoose', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'اختر مجلداً داخل Google Drive', defaultPath: driveGuess(), properties: ['openDirectory', 'createDirectory'] }); refocus();
+  if (r.canceled || !r.filePaths[0]) return { ok: false };
+  fs.writeFileSync(driveCfg(), JSON.stringify({ dir: r.filePaths[0] }));
+  try { return driveCopy(fs.readFileSync(dataFile(), 'utf8')); } catch (e) { return driveCopy(JSON.stringify({}, null, 2)); }
+});
+ipcMain.handle('driveNow', () => { try { return driveCopy(fs.readFileSync(dataFile(), 'utf8')); } catch (e) { return { ok: false, error: 'لا توجد بيانات محفوظة بعد' }; } });
+ipcMain.handle('driveOff', () => { try { fs.unlinkSync(driveCfg()); } catch (e) {} drivePending = null; return true; });
 ipcMain.handle('refocus', () => refocus());
 ipcMain.handle('openBackups', () => { fs.mkdirSync(backupDir(), { recursive: true }); return shell.openPath(backupDir()); });
 ipcMain.handle('backup', async (e, d) => {
