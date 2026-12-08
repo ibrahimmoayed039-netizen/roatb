@@ -293,6 +293,40 @@ function moveForm(empId) {
   });
 }
 async function delMove(id) { if (!can('delMove')) return denied(); if (await notice('حذف هذه الحركة؟', true)) { db.moves = db.moves.filter(m => m.id !== id); save(); render(); } }
+/* ---------- وصولات الحركات: وصل مستقل لكل حركة ---------- */
+const canRcpt = () => can('payroll') || can('addMove') || can('acct');
+const rcptNames = { withdraw: 'وصل سحب', buy: 'وصل شراء', deduct: 'إشعار خصم', bonus: 'وصل مكافأة', repay: 'وصل تسديد دين من الراتب', cash: 'وصل تسديد دين نقداً' };
+function rcptHTML(m) {
+  const e = emp(m.emp) || {};
+  const row = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
+  return `<div class="rc"><div class="rc-h"><b>${esc(db.settings.company)}</b><h2>${rcptNames[m.type]}</h2><span>رقم الوصل: ${m.id}</span></div>
+  <table>${row('اسم الموظف', esc(e.name))}${e.job ? row('الوظيفة', esc(e.job)) : ''}${row('التاريخ', `<bdi dir="ltr">${esc(dtx(m))}</bdi>`)}${row('المبلغ', `<b class="rc-am">${fmt(m.amount)}</b>`)}${row(m.type === 'buy' ? 'تفاصيل الشراء' : 'ملاحظة', esc(m.note) || '—')}${m.by ? row('سجّلها', esc(m.by)) : ''}</table>
+  <div class="rc-s"><span>توقيع المحاسب: ..............</span><span>توقيع الموظف: ..............</span></div></div>`;
+}
+function printRcpts(list) {
+  if (!canRcpt()) return denied();
+  if (!list.length) return notice('لا توجد حركات للطباعة.');
+  const d = document.createElement('div'); d.id = 'receipts'; d.innerHTML = list.map(rcptHTML).join('');
+  document.body.appendChild(d); document.body.classList.add('rcpt');
+  window.print();
+  document.body.classList.remove('rcpt'); d.remove(); api.refocus();
+}
+const printRcpt = id => printRcpts(db.moves.filter(m => m.id === id));
+const movesList = () => db.moves.filter(m => m.date.startsWith(month) && (!fEmp || m.emp == fEmp) && (!fType || m.type === fType)).sort((a, b) => byDT(b, a));
+/* نافذة وصولات موظف واحد: كل الأشهر، مع إمكانية طباعة وصل واحد أو الكل */
+function empRcpts(id, type = '') {
+  if (!canRcpt()) return denied();
+  const e = emp(id), list = db.moves.filter(m => m.emp === id && (!type || m.type === type)).sort((a, b) => byDT(b, a));
+  const m = $('#modal');
+  m.innerHTML = `<div class="dlg" style="width:640px;max-height:85vh;overflow:auto"><h2>وصولات — ${esc(e.name)}</h2>
+  <select id="rt"><option value="">كل الأنواع</option>${Object.entries(T).map(([k, v]) => `<option value="${k}" ${type === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+  <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th></th></tr>${list.map(r => `<tr><td>${dtx(r)}</td><td>${T[r.type]}${r.note ? `<small style="display:block">${esc(r.note)}</small>` : ''}</td><td>${fmt(r.amount)}</td><td><button class="btn alt sm" onclick="printRcpt(${r.id})">طباعة الوصل</button></td></tr>`).join('') || '<tr><td colspan="4" class="empty">لا توجد حركات</td></tr>'}</table>
+  <div class="act"><button class="btn brass" id="all">طباعة الكل (${list.length}) </button><button class="btn alt" id="no">إغلاق</button></div></div>`;
+  m.classList.add('on');
+  $('#rt').onchange = x => empRcpts(id, x.target.value);
+  $('#all').onclick = () => printRcpts([...list].reverse());
+  $('#no').onclick = () => m.classList.remove('on');
+}
 function statement(id) {
   if (!can('payroll')) return denied();
   const e = emp(id), s = stats(e);
@@ -344,16 +378,16 @@ function viewEmps() {
   <div class="bar">${can('editEmp') ? `<button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button>` : ''}${can('acct') ? `<button class="btn brass" onclick="waAll()">إرسال الكشف للجميع (واتساب)</button>` : ''}<input id="fq" placeholder="بحث بالاسم أو الوظيفة أو العنوان" value="${esc(fq)}" oninput="fq=this.value;pages.emps=1;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
   <div class="box"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الراتب</th><th>صافي المستحق</th><th>الدين المتبقي</th><th>الحالة</th><th></th></tr>
   ${paged('emps', empList()).map(e => `<tr><td><b>${esc(e.name)}</b>${e.addr ? `<small style="display:block;max-width:150px;white-space:normal;line-height:1.4;color:var(--mut)">${esc(e.addr)}</small>` : ''}${e.start ? `${e.addr ? '' : '<br>'}<small style="color:var(--mut)">باشر: <bdi dir="ltr">${esc(e.start)}</bdi></small>` : ''}</td><td>${esc(e.job)}</td><td>${fmt(salAt(e, month))}${propNoteEmp(e, month)}</td><td><b class="pos">${fmt(stats(e).net)}</b></td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
-  <td>${e.active === false || !can('addMove') ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}${can('payroll') ? `<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> ` : ''}${can('acct') ? `<button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> <button class="btn alt sm" onclick="waAll(${e.id})">واتساب</button> ` : ''}${can('editEmp') ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> ` : ''}${can('delEmp') ? `<button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
+  <td>${e.active === false || !can('addMove') ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}${can('payroll') ? `<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> ` : ''}${canRcpt() ? `<button class="btn alt sm" onclick="empRcpts(${e.id})">الوصولات</button> ` : ''}${can('acct') ? `<button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> <button class="btn alt sm" onclick="waAll(${e.id})">واتساب</button> ` : ''}${can('editEmp') ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> ` : ''}${can('delEmp') ? `<button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
 }
 function viewMoves() {
-  const rows = db.moves.filter(m => m.date.startsWith(month) && (!fEmp || m.emp == fEmp) && (!fType || m.type === fType)).sort((a, b) => byDT(b, a));
+  const rows = movesList();
   return `<h1>السحوبات والحركات</h1><p class="sub">${monthName(month)} — سحوبات ومشتريات وخصومات ومكافآت</p>
   <div class="bar">${can('addMove') ? '<button class="btn" onclick="moveForm()">تسجيل سحب / شراء / حركة</button>' : ''}
   <select onchange="fEmp=this.value;pages.moves=1;render()"><option value="">كل الموظفين</option>${db.employees.map(e => `<option value="${e.id}" ${fEmp == e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
-  <select onchange="fType=this.value;pages.moves=1;render()"><option value="">كل الأنواع</option>${Object.entries(T).map(([k, v]) => `<option value="${k}" ${fType === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+  <select onchange="fType=this.value;pages.moves=1;render()"><option value="">كل الأنواع</option>${Object.entries(T).map(([k, v]) => `<option value="${k}" ${fType === k ? 'selected' : ''}>${v}</option>`).join('')}</select>${canRcpt() ? ' <button class="btn brass" onclick="printRcpts(movesList().reverse())">طباعة كل الوصولات المعروضة</button>' : ''}</div>
   <div class="box"><table><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th>${usersOn() ? '<th>سجّلها</th>' : ''}<th></th></tr>
-  ${paged('moves', rows).map(r => `<tr><td>${dtx(r)}</td><td>${esc(emp(r.emp)?.name)}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td><td>${esc(r.note)}</td>${usersOn() ? `<td>${esc(r.by)}</td>` : ''}<td>${can('delMove') ? `<button class="btn del sm" onclick="delMove(${r.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا توجد حركات في هذا الشهر</td></tr>'}</table></div>${pager('moves', rows.length)}`;
+  ${paged('moves', rows).map(r => `<tr><td>${dtx(r)}</td><td>${esc(emp(r.emp)?.name)}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td><td>${esc(r.note)}</td>${usersOn() ? `<td>${esc(r.by)}</td>` : ''}<td>${canRcpt() ? `<button class="btn alt sm" onclick="printRcpt(${r.id})">طباعة وصل</button> ` : ''}${can('delMove') ? `<button class="btn del sm" onclick="delMove(${r.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا توجد حركات في هذا الشهر</td></tr>'}</table></div>${pager('moves', rows.length)}`;
 }
 function viewPayroll() {
   const t = totals();
