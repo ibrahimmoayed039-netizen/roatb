@@ -38,7 +38,7 @@ tr:last-child td{border-bottom:0}
 tfoot td{font-weight:700;background:#f4f7f6}
 .neg{color:var(--red)}.pos{color:var(--green)}
 .tag{padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700}
-.tag.withdraw{background:#f7e3e6;color:var(--red)}.tag.deduct{background:#f5ead2;color:#8a6118}.tag.repay{background:#dde7f3;color:#2b5a8c}.tag.bonus{background:#dcefe6;color:var(--green)}
+.tag.withdraw{background:#f7e3e6;color:var(--red)}.tag.buy{background:#dff0f3;color:#1b6577}.tag.deduct{background:#f5ead2;color:#8a6118}.tag.repay{background:#dde7f3;color:#2b5a8c}.tag.bonus{background:#dcefe6;color:var(--green)}
 .meter{height:12px;background:#e3ebe9;border-radius:6px;overflow:hidden;min-width:160px}
 .meter i{display:block;height:100%;background:var(--green)}
 .meter i.mid{background:var(--brass)}.meter i.hi{background:var(--red)}
@@ -176,7 +176,7 @@ tfoot td{background:linear-gradient(180deg,#eaf1ef,#dde8e5)!important;box-shadow
 /* تنظيم جدول الموظفين: الأرقام والتواريخ لا تنكسر، والأزرار تلتف داخل خليتها */
 #emps td,#emps th{white-space:nowrap;vertical-align:middle}
 #emps td:last-child{white-space:normal;min-width:250px}
-#emps td:nth-child(n+4):nth-child(-n+6),#emps th:nth-child(n+4):nth-child(-n+6){text-align:center;font-variant-numeric:tabular-nums}
+#emps td:nth-child(n+3):nth-child(-n+5),#emps th:nth-child(n+3):nth-child(-n+5){text-align:center;font-variant-numeric:tabular-nums}
 
 
 /* منع تظليل النص بالماوس داخل البرنامج (حقول الإدخال تبقى قابلة للتحديد والكتابة) */
@@ -194,3 +194,6 @@ input, textarea, select, [contenteditable="true"] { -webkit-user-select: text; u
 .lock em{font-style:normal;font-size:17px;font-weight:700;text-align:center;word-break:break-word}
 .lock small{color:#b9d3cf;font-size:13px}
 .lg-who{display:flex;flex-direction:column;align-items:center;gap:6px;margin-bottom:4px}
+
+/* شبكة أمان: تمرير أفقي فقط إذا ضاقت النافذة جداً */
+#emps .box,#payroll .box{overflow-x:auto}

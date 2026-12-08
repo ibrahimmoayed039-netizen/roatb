@@ -128,7 +128,7 @@ ipcMain.handle('excelTemplate', async () => {
   try {
     const ExcelJS = require('./vendor/exceljs.js'), wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('الموظفون', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] });
-    ws.columns = [{ header: 'الاسم', width: 28 }, { header: 'الوظيفة', width: 22 }, { header: 'الراتب', width: 16 }, { header: 'الهاتف', width: 18, style: { numFmt: '@' } }, { header: 'دين سابق', width: 14 }, { header: 'القسط الشهري', width: 16 }, { header: 'تاريخ المباشرة', width: 18, style: { numFmt: 'yyyy-mm-dd' } }];
+    ws.columns = [{ header: 'الاسم', width: 28 }, { header: 'الوظيفة', width: 22 }, { header: 'الراتب', width: 16 }, { header: 'الهاتف', width: 18, style: { numFmt: '@' } }, { header: 'دين سابق', width: 14 }, { header: 'القسط الشهري', width: 16 }, { header: 'تاريخ المباشرة', width: 18, style: { numFmt: 'yyyy-mm-dd' } }, { header: 'العنوان', width: 30 }];
     ws.getRow(1).height = 24;
     ws.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF12312F' } }; c.alignment = { horizontal: 'center', vertical: 'middle' }; });
     const hp = wb.addWorksheet('تعليمات', { views: [{ rightToLeft: true, showGridLines: false }] });

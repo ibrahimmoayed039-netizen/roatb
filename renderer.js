@@ -22,7 +22,7 @@ const AL = () => +db.settings.alertPct || 80;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = n => (Number(n) || 0).toLocaleString('en-US') + ' ' + esc(db.settings.currency);
-const T = { withdraw: 'سحب', deduct: 'خصم', bonus: 'مكافأة', repay: 'تسديد دين (من الراتب)', cash: 'تسديد دين كاش' };
+const T = { withdraw: 'سحب', buy: 'شراء', deduct: 'خصم', bonus: 'مكافأة', repay: 'تسديد دين (من الراتب)', cash: 'تسديد دين كاش' };
 /* الصلاحيات: إذا لم يُفعَّل نظام المستخدمين يعمل البرنامج كما كان (الكل مدير) */
 const usersOn = () => !!(db.users && db.users.length);
 const isAdmin = () => !usersOn() || (cu && cu.role === 'admin');
@@ -46,6 +46,13 @@ function denied() { notice('ليست لديك صلاحية لهذا الإجرا
 const emp = id => db.employees.find(e => e.id === id);
 const startMo = e => (e.start || '').slice(0, 7);
 const worked = (e, mo) => !startMo(e) || mo >= startMo(e); /* لا راتب قبل شهر المباشرة */
+/* راتب شهر المباشرة بنسبة الأيام: من يوم المباشرة حتى نهاية الشهر (يوم المباشرة يُحسب) ÷ عدد أيام الشهر. يُطبَّق فقط على الموظف الذي عليه العلامة pro (الجدد)، أما الموظفون الحاليون فيبقون على الراتب الكامل */
+const daysIn = mo => new Date(+mo.slice(0, 4), +mo.slice(5, 7), 0).getDate();
+const startDay = e => { const m = (e.start || '').match(/^\d{4}-\d{2}-(\d{2})/); return m ? +m[1] : 1; };
+const propInfo = (e, mo) => { if (!e.pro || !e.start || startMo(e) !== mo) return null; const n = daysIn(mo), sd = startDay(e); return sd > 1 && sd <= n ? { days: n - sd + 1, of: n } : null; };
+const salEff = (e, mo) => { const s = salAt(e, mo), p = propInfo(e, mo); return p ? Math.round(s * p.days / p.of) : s; };
+const propNoteEmp = (e, mo) => { const p = propInfo(e, mo); return p ? `<br><small style="color:var(--mut)">فعلي: ${salEff(e, mo).toLocaleString('en-US')}<br>${p.days} من ${p.of} يوماً</small>` : ''; };
+const propNote = (e, mo, full) => { const p = propInfo(e, mo); return p ? `<br><small style="color:var(--mut)" title="الراتب الكامل ${esc(salAt(e, mo))}">${p.days} من ${p.of} يوماً${full ? ' (الراتب الكامل ' + fmt(salAt(e, mo)) + ')' : ''}</small>` : ''; };
 const active = () => db.employees.filter(e => e.active !== false && worked(e, month));
 const save = () => api.save(db);
 let driveSt = { dir: '' };
@@ -70,9 +77,9 @@ function setSalary(e, amount, from) { /* from فارغ = تصحيح الراتب
 function mstat(e, mo) {
   const m = db.moves.filter(x => x.emp === e.id && x.date.startsWith(mo));
   const s = t => m.filter(x => x.type === t).reduce((a, x) => a + x.amount, 0);
-  const w = s('withdraw'), d = s('deduct'), b = s('bonus'), r = s('repay'), c = s('cash'); /* c = دفع كاش من الموظف: يقلل الدين فقط ولا يمسّ الراتب */
-  const base = (worked(e, mo) ? salAt(e, mo) : 0) + b - w - d; /* قبل التسديد */
-  return { w, d, b, r, c, base, net: base - r, n: m.filter(x => x.type === 'withdraw').length };
+  const p = s('buy'), w = s('withdraw') + p, d = s('deduct'), b = s('bonus'), r = s('repay'), c = s('cash'); /* c = دفع كاش من الموظف: يقلل الدين فقط ولا يمسّ الراتب */
+  const base = (worked(e, mo) ? salEff(e, mo) : 0) + b - w - d; /* قبل التسديد */
+  return { w, p, d, b, r, c, base, net: base - r, n: m.filter(x => x.type === 'withdraw' || x.type === 'buy').length };
 }
 /* الدين المتبقي = الدين السابق + ما زاد من السحوبات عن الراتب (يُرحَّل للشهر التالي) − التسديدات */
 function stats(e) {
@@ -87,7 +94,7 @@ function stats(e) {
   return { ...x, net: Math.max(0, x.base - x.r), prev: debt, short, debt: Math.max(0, debt + short - x.r - x.c) };
 }
 function totals() {
-  return active().reduce((t, e) => { const s = stats(e); t.sal += salAt(e, month); t.w += s.w; t.d += s.d; t.b += s.b; t.r += s.r; t.net += s.net; t.debt += s.debt; return t; }, { sal: 0, w: 0, d: 0, b: 0, r: 0, net: 0, debt: 0 });
+  return active().reduce((t, e) => { const s = stats(e); t.sal += salEff(e, month); t.w += s.w; t.d += s.d; t.b += s.b; t.r += s.r; t.net += s.net; t.debt += s.debt; return t; }, { sal: 0, w: 0, d: 0, b: 0, r: 0, net: 0, debt: 0 });
 }
 
 /* نوافذ تنبيه وتأكيد داخل البرنامج (بدل alert/confirm الأصلية التي تُفقد التركيز على ويندوز) */
@@ -149,14 +156,16 @@ function empForm(id) {
     { k: 'salary', l: id ? 'الراتب الشهري (الساري في الشهر المختار)' : 'الراتب الشهري', t: 'number', v: id ? salAt(e, month) : e.salary },
     ...(id ? [{ k: 'from', l: 'إذا تغيّر الراتب فيسري من شهر (اتركه فارغاً لتصحيح الراتب الساري دون سجل جديد)', t: 'month', v: month }] : []),
     { k: 'phone', l: 'رقم الهاتف', v: e.phone },
+    { k: 'addr', l: 'العنوان (السكن)', v: e.addr },
     { k: 'debt0', l: 'دين سابق على الموظف (إن وجد)', t: 'number', v: e.debt0 },
     { k: 'inst', l: 'القسط الشهري المتفق عليه لتسديد الدين', t: 'number', v: e.inst },
     { k: 'start', l: 'تاريخ مباشرة العمل (يُحسب الراتب من شهر المباشرة)', t: 'date', v: id ? (e.start || '') : (today().slice(0, 7) === month ? today() : month + '-01') },
+    { k: 'pro', l: 'احتساب راتب شهر المباشرة بنسبة أيام العمل (للموظف الجديد)', chk: true, v: id ? !!e.pro : true },
     { k: 'since', l: 'الدين محسوب اعتباراً من شهر', t: 'month', v: e.since || month },
     { k: 'active', l: 'الحالة', v: e.active === false ? '0' : '1', opts: [['1', 'يعمل حالياً'], ['0', 'متوقف']] }
   ], v => {
     if (!v.name || !(+v.salary >= 0) || v.salary === '') { notice('أدخل اسم الموظف وراتبه'); return false; }
-    const o = { name: v.name, job: v.job, salary: +v.salary, phone: v.phone, active: v.active === '1', debt0: +v.debt0 || 0, inst: +v.inst || 0, since: v.since || month, start: v.start || '' };
+    const o = { name: v.name, job: v.job, salary: +v.salary, phone: v.phone, addr: (v.addr || '').trim(), pro: !!v.pro, active: v.active === '1', debt0: +v.debt0 || 0, inst: +v.inst || 0, since: v.since || month, start: v.start || '' };
     if (!id && !canAdd(1)) { notice(trialMsg()); return false; }
     if (id) { const { salary, ...rest } = o; Object.assign(e, rest); setSalary(e, salary, v.from); } else db.employees.push({ id: db.seq++, ...o });
     save(); render();
@@ -188,7 +197,7 @@ async function excelTpl() {
   } catch (e) { notice('تعذر إنشاء القالب: ' + (e.message || e)); }
 }
 const num = v => { if (typeof v === 'number') return v; const s = String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,،\s]/g, ''); return s === '' ? 0 : Number(s); };
-const HEAD = [['start', ['مباشر', 'تعيين', 'بدء', 'بداية', 'start']], ['inst', ['قسط', 'inst']], ['debt0', ['دين', 'debt']], ['salary', ['راتب', 'salary']], ['phone', ['هاتف', 'جوال', 'موبايل', 'phone']], ['job', ['وظيف', 'مهنة', 'job']], ['name', ['اسم', 'name']]];
+const HEAD = [['start', ['مباشر', 'تعيين', 'بدء', 'بداية', 'start']], ['inst', ['قسط', 'inst']], ['debt0', ['دين', 'debt']], ['salary', ['راتب', 'salary']], ['phone', ['هاتف', 'جوال', 'موبايل', 'phone']], ['addr', ['عنوان', 'سكن', 'address', 'addr']], ['job', ['وظيف', 'مهنة', 'job']], ['name', ['اسم', 'name']]];
 function parseStart(v) {
   const s = String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim(), p = n => String(n).padStart(2, '0');
   let m = s.match(/^(\d{4})[-\/.](\d{1,2})(?:[-\/.](\d{1,2}))?/); if (m) return m[1] + '-' + p(m[2]) + '-' + p(m[3] || 1);
@@ -200,16 +209,16 @@ async function importEmps() {
   const r = await api.importExcel(); if (!r) return;
   if (r.error) { notice('تعذرت قراءة الملف: ' + r.error); return; }
   let rows = r.rows.filter(a => a.some(c => String(c).trim() !== ''));
-  let map = { name: 0, job: 1, salary: 2, phone: 3, debt0: 4, inst: 5, start: 6 };
+  let map = { name: 0, job: 1, salary: 2, phone: 3, debt0: 4, inst: 5, start: 6, addr: 7 };
   if (rows.length) { // اكتشاف صف العناوين
     const m = {}; rows[0].forEach((c, i) => { const t = String(c).trim().toLowerCase(); const h = HEAD.find(([k, ws]) => !(k in m) && ws.some(w => t.includes(w))); if (h) m[h[0]] = i; });
-    if ('name' in m) { map = { name: -1, job: -1, salary: -1, phone: -1, debt0: -1, inst: -1, start: -1, ...m }; rows = rows.slice(1); }
+    if ('name' in m) { map = { name: -1, job: -1, salary: -1, phone: -1, debt0: -1, inst: -1, start: -1, addr: -1, ...m }; rows = rows.slice(1); }
   }
   const seen = new Set(db.employees.map(e => e.name.trim()));
   impRows = rows.map(a => {
     const g = k => map[k] >= 0 ? a[map[k]] : '';
     let phone = String(g('phone') ?? '').trim(); if (/^7\d{9}$/.test(phone)) phone = '0' + phone;
-    const o = { name: String(g('name')).trim(), job: String(g('job')).trim(), salary: num(g('salary')), phone, debt0: num(g('debt0')), inst: num(g('inst')), start: parseStart(g('start')) };
+    const o = { name: String(g('name')).trim(), job: String(g('job')).trim(), salary: num(g('salary')), phone, debt0: num(g('debt0')), inst: num(g('inst')), start: parseStart(g('start')), addr: String(g('addr') ?? '').trim() };
     let st = 'ok';
     if (!o.name) st = 'err:الاسم فارغ'; else if (isNaN(o.salary) || isNaN(o.debt0) || isNaN(o.inst) || o.salary < 0) st = 'err:رقم غير صحيح';
     else if (seen.has(o.name)) st = 'dup'; else seen.add(o.name);
@@ -221,8 +230,8 @@ async function importEmps() {
   const m = $('#modal');
   m.innerHTML = `<div class="dlg" style="width:780px;max-width:94vw"><h2>معاينة الاستيراد</h2>
   <p class="sub">جديد: <b>${ok}</b> — موجود مسبقاً: <b>${dup}</b> — به خطأ: <b>${er}</b></p>
-  <div style="max-height:46vh;overflow:auto"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الراتب</th><th>الهاتف</th><th>الدين</th><th>المباشرة</th><th>الحالة</th></tr>
-  ${impRows.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.job)}</td><td>${fmt(x.salary)}</td><td>${esc(x.phone)}</td><td>${fmt(x.debt0)}</td><td>${esc(x.start)}</td><td>${lab(x)}</td></tr>`).join('')}</table></div>
+  <div style="max-height:46vh;overflow:auto"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الراتب</th><th>الهاتف</th><th>العنوان</th><th>الدين</th><th>المباشرة</th><th>الحالة</th></tr>
+  ${impRows.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.job)}</td><td>${fmt(x.salary)}</td><td>${esc(x.phone)}</td><td>${esc(x.addr)}</td><td>${fmt(x.debt0)}</td><td>${esc(x.start)}</td><td>${lab(x)}</td></tr>`).join('')}</table></div>
   ${dup ? `<label>الموظفون الموجودون مسبقاً (بنفس الاسم)</label><select id="f_dupmode"><option value="skip">تجاهلهم</option><option value="update">تحديث بياناتهم</option></select>` : ''}
   <div class="act"><button class="btn" id="ok">استيراد</button><button class="btn alt" id="no">إلغاء</button></div></div>`;
   m.classList.add('on');
@@ -231,9 +240,10 @@ async function importEmps() {
     if (!canAdd(ok)) { notice(trialMsg() + ' (تحاول إضافة ' + ok + ' موظف)'); return; }
     const upd = $('#f_dupmode') && $('#f_dupmode').value === 'update'; let a = 0, u = 0;
     impRows.forEach(x => {
-      const o = { name: x.name, job: x.job, salary: x.salary, phone: x.phone, debt0: x.debt0, inst: x.inst, start: x.start };
+      const o = { name: x.name, job: x.job, salary: x.salary, phone: x.phone, addr: x.addr, debt0: x.debt0, inst: x.inst, start: x.start };
+      if (!o.addr) delete o.addr; // لا نمسح عنواناً محفوظاً عند التحديث
       if (!o.start) delete o.start;
-      if (x.st === 'ok') { db.employees.push({ id: db.seq++, ...o, active: true, since: month }); a++; }
+      if (x.st === 'ok') { db.employees.push({ id: db.seq++, ...o, pro: true, active: true, since: month }); a++; }
       else if (x.st === 'dup' && upd) { const e = db.employees.find(e => e.name.trim() === x.name); if (e) { const { salary, ...rest } = o; Object.assign(e, rest); setSalary(e, salary, ''); u++; } }
     });
     m.classList.remove('on'); save(); render();
@@ -259,7 +269,7 @@ function moveForm(empId) {
     { k: 'type', l: 'نوع الحركة', v: 'withdraw', opts: Object.entries(T) },
     { k: 'date', l: 'التاريخ', t: 'date', v: td.startsWith(month) ? td : month + '-01' },
     { k: 'time', l: 'الوقت', t: 'time', v: nowT() },
-    { k: 'amount', l: 'المبلغ', t: 'number' }, { k: 'note', l: 'ملاحظة (اختياري)' }
+    { k: 'amount', l: 'المبلغ', t: 'number' }, { k: 'note', l: 'ملاحظة (إلزامية عند الشراء: اكتب ماذا تم شراؤه)' }
   ], v => {
     if (!(+v.amount > 0) || !v.date) { notice('أدخل مبلغاً صحيحاً وتاريخاً'); return false; }
     if (v.type === 'repay' || v.type === 'cash') { // لا يُقبل تسديد دين إلا إذا كان على الموظف دين، وبحدود المتبقي
@@ -268,13 +278,14 @@ function moveForm(empId) {
       if (v.type === 'repay') { const avail = Math.max(0, mstat(e, v.date.slice(0, 7)).net); if (+v.amount > avail) { notice('التسديد من الراتب لا يزيد عن المتبقي من راتب ' + e.name + ' (' + avail.toLocaleString('en-US') + ' ' + db.settings.currency + '). سجّل الباقي بنوع «تسديد دين كاش».'); return false; } }
       if (+v.amount > left) { notice('المبلغ أكبر من الدين المتبقي على ' + e.name + ' (' + left.toLocaleString('en-US') + ' ' + db.settings.currency + ').'); return false; }
     }
+    if (v.type === 'buy' && !String(v.note || '').trim()) { notice('اكتب ماذا تم شراؤه (تفاصيل الشراء) في خانة الملاحظة.'); return false; }
     const add = () => { db.moves.push({ id: db.seq++, emp: +v.emp, type: v.type, date: v.date, time: v.time || '', amount: +v.amount, note: v.note, by: cu ? cu.name : '' }); save(); render(); };
-    if (v.type === 'withdraw') { // سحب أكثر من المتبقي من الراتب
-      const e = emp(+v.emp), left = Math.max(0, mstat(e, v.date.slice(0, 7)).net);
+    if (v.type === 'withdraw' || v.type === 'buy') { // سحب أو شراء أكثر من المتبقي من الراتب
+      const what = v.type === 'buy' ? 'الشراء' : 'السحب', e = emp(+v.emp), left = Math.max(0, mstat(e, v.date.slice(0, 7)).net);
       if (+v.amount > left) {
         const L = left.toLocaleString('en-US') + ' ' + db.settings.currency;
-        if (db.settings.overMode !== 'debt') { notice('السحب أكبر من المتبقي من راتب ' + e.name + ' لهذا الشهر (' + L + '). لا يمكن تسجيله.'); return false; }
-        notice('السحب أكبر من المتبقي من راتب ' + e.name + ' (' + L + '). سيُسجَّل الفرق ديناً عليه ويُرحَّل للشهر التالي. هل تريد المتابعة؟', true).then(ok => { if (ok) { add(); $('#modal').classList.remove('on'); } });
+        if (db.settings.overMode !== 'debt') { notice(what + ' أكبر من المتبقي من راتب ' + e.name + ' لهذا الشهر (' + L + '). لا يمكن تسجيله.'); return false; }
+        notice(what + ' أكبر من المتبقي من راتب ' + e.name + ' (' + L + '). سيُسجَّل الفرق ديناً عليه ويُرحَّل للشهر التالي. هل تريد المتابعة؟', true).then(ok => { if (ok) { add(); $('#modal').classList.remove('on'); } });
         return false;
       }
     }
@@ -288,8 +299,13 @@ function statement(id) {
   const rows = db.moves.filter(x => x.emp === id && x.date.startsWith(month)).sort(byDT);
   const m = $('#modal');
   m.innerHTML = `<div class="dlg"><p class="sub" style="margin:0 0 4px">${esc(db.settings.company)}</p><h2>قسيمة راتب — ${esc(e.name)} — ${monthName(month)}</h2>
-  <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th></tr>${rows.map(r => `<tr><td>${dtx(r)}</td><td><span class="tag ${r.type}">${T[r.type]}</span></td><td>${fmt(r.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا توجد حركات هذا الشهر</td></tr>'}</table>
-  <p style="margin-top:14px">الراتب: <b>${fmt(salAt(e, month))}</b> — صافي المستحق: <b class="pos">${fmt(s.net)}</b> — الدين المتبقي: <b class="${s.debt ? 'neg' : 'pos'}">${fmt(s.debt)}</b></p>
+  <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th></tr>${rows.map(r => `<tr><td>${dtx(r)}</td><td><span class="tag ${r.type}">${T[r.type]}</span>${r.type === 'buy' && r.note ? `<small style="display:block;color:#5a6b69">${esc(r.note)}</small>` : ''}</td><td>${fmt(r.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">لا توجد حركات هذا الشهر</td></tr>'}</table>
+  ${(() => { const p = propInfo(e, month); if (!p) return `<p style="margin-top:14px">الراتب: <b>${fmt(salEff(e, month))}</b> — صافي المستحق: <b class="pos">${fmt(s.net)}</b> — الدين المتبقي: <b class="${s.debt ? 'neg' : 'pos'}">${fmt(s.debt)}</b></p>`; return `<table style="margin-top:14px"><tr><td>الراتب الشهري الكامل</td><td style="white-space:nowrap"><b>${fmt(salAt(e, month))}</b></td></tr>
+    <tr><td>أيام العمل (من يوم ${startDay(e)} إلى ${p.of})</td><td style="white-space:nowrap"><b>${p.days} من ${p.of} يوماً</b></td></tr>
+    <tr><td>راتب أيام العمل</td><td style="white-space:nowrap"><b>${fmt(salEff(e, month))}</b></td></tr>
+    ${s.b ? `<tr><td>+ مكافآت</td><td style="white-space:nowrap">${fmt(s.b)}</td></tr>` : ''}${s.w ? `<tr><td>− سحوبات${s.p ? ' (منها مشتريات ' + fmt(s.p) + ')' : ''}</td><td style="white-space:nowrap">${fmt(s.w)}</td></tr>` : ''}${s.d ? `<tr><td>− خصومات</td><td style="white-space:nowrap">${fmt(s.d)}</td></tr>` : ''}${s.r ? `<tr><td>− تسديد دين</td><td style="white-space:nowrap">${fmt(s.r)}</td></tr>` : ''}
+    <tr><td><b>صافي المستحق</b></td><td style="white-space:nowrap"><b class="pos">${fmt(s.net)}</b></td></tr>
+    <tr><td>الدين المتبقي</td><td style="white-space:nowrap"><b class="${s.debt ? 'neg' : 'pos'}">${fmt(s.debt)}</b></td></tr></table>`; })()}
   <p style="margin-top:34px;display:flex;justify-content:space-between"><span>توقيع المحاسب: ..........</span><span>توقيع الموظف: ..........</span></p><div class="act"><button class="btn brass" id="pr">طباعة القسيمة</button><button class="btn alt" id="no">إغلاق</button></div></div>`;
   m.classList.add('on'); $('#no').onclick = () => m.classList.remove('on');
   $('#pr').onclick = () => { document.body.classList.add('slip'); window.print(); document.body.classList.remove('slip'); api.refocus(); };
@@ -308,7 +324,7 @@ function trendBox() {
 }
 function viewDash() {
   const t = totals(), list = active();
-  const bars = list.map(e => { const s = stats(e), sa = salAt(e, month), p = sa ? Math.min(100, s.w / sa * 100) : 0; return { e, s, p }; }).sort((a, b) => b.p - a.p);
+  const bars = list.map(e => { const s = stats(e), sa = salEff(e, month), p = sa ? Math.min(100, s.w / sa * 100) : 0; return { e, s, p }; }).sort((a, b) => b.p - a.p);
   return `<h1>لوحة المتابعة</h1><p class="sub">${monthName(month)}</p>
   <div class="cards">
     <div class="k"><small>عدد الموظفين</small><strong>${list.length}</strong></div>
@@ -322,18 +338,18 @@ function viewDash() {
   ${paged('dash', bars).map(({ e, s, p }) => `<tr><td>${esc(e.name)}</td><td>${fmt(s.w)}</td><td>${s.n}</td>
   <td><div style="display:flex;align-items:center;gap:10px"><div class="meter" style="flex:1"><i class="${p >= AL() ? 'hi' : p >= AL() * 0.6 ? 'mid' : ''}" style="width:${p}%"></i></div><span>${Math.round(p)}%</span></div></td><td class="${s.debt ? 'neg' : ''}">${fmt(s.debt)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">أضف موظفين من تبويب «الموظفون» لتبدأ المتابعة</td></tr>'}</table></div>${pager('dash', bars.length)}`;
 }
-const empList = () => db.employees.filter(e => !fq || (e.name + ' ' + (e.job || '')).includes(fq));
+const empList = () => db.employees.filter(e => !fq || (e.name + ' ' + (e.job || '') + ' ' + (e.addr || '')).includes(fq));
 function viewEmps() {
   return `<h1>الموظفون</h1><p class="sub">بيانات الموظفين ورواتبهم الأساسية</p>
-  <div class="bar">${can('editEmp') ? `<button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button>` : ''}${can('acct') ? `<button class="btn brass" onclick="waAll()">إرسال الكشف للجميع (واتساب)</button>` : ''}<input id="fq" placeholder="بحث بالاسم أو الوظيفة" value="${esc(fq)}" oninput="fq=this.value;pages.emps=1;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
-  <div class="box"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الهاتف</th><th>الراتب</th><th>صافي المستحق</th><th>الدين المتبقي</th><th>الحالة</th><th></th></tr>
-  ${paged('emps', empList()).map(e => `<tr><td><b>${esc(e.name)}</b>${e.start ? `<br><small style="color:var(--mut)">باشر: <bdi dir="ltr">${esc(e.start)}</bdi></small>` : ''}</td><td>${esc(e.job)}</td><td>${esc(e.phone)}</td><td>${fmt(salAt(e, month))}</td><td><b class="pos">${fmt(stats(e).net)}</b></td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
-  <td>${e.active === false || !can('addMove') ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}${can('payroll') ? `<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> ` : ''}${can('acct') ? `<button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> <button class="btn alt sm" onclick="waAll(${e.id})">واتساب</button> ` : ''}${can('editEmp') ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> ` : ''}${can('delEmp') ? `<button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
+  <div class="bar">${can('editEmp') ? `<button class="btn" onclick="empForm()">إضافة موظف</button> <button class="btn alt" onclick="importEmps()">استيراد من Excel</button> <button class="btn alt" onclick="excelTpl()">قالب Excel</button>` : ''}${can('acct') ? `<button class="btn brass" onclick="waAll()">إرسال الكشف للجميع (واتساب)</button>` : ''}<input id="fq" placeholder="بحث بالاسم أو الوظيفة أو العنوان" value="${esc(fq)}" oninput="fq=this.value;pages.emps=1;render();const i=$('#fq');i.focus();i.setSelectionRange(fq.length,fq.length)"></div>
+  <div class="box"><table><tr><th>الاسم</th><th>الوظيفة</th><th>الراتب</th><th>صافي المستحق</th><th>الدين المتبقي</th><th>الحالة</th><th></th></tr>
+  ${paged('emps', empList()).map(e => `<tr><td><b>${esc(e.name)}</b>${e.addr ? `<small style="display:block;max-width:150px;white-space:normal;line-height:1.4;color:var(--mut)">${esc(e.addr)}</small>` : ''}${e.start ? `${e.addr ? '' : '<br>'}<small style="color:var(--mut)">باشر: <bdi dir="ltr">${esc(e.start)}</bdi></small>` : ''}</td><td>${esc(e.job)}</td><td>${fmt(salAt(e, month))}${propNoteEmp(e, month)}</td><td><b class="pos">${fmt(stats(e).net)}</b></td><td class="${stats(e).debt ? 'neg' : ''}">${fmt(stats(e).debt)}</td><td>${e.active === false ? 'متوقف' : 'يعمل'}</td>
+  <td>${e.active === false || !can('addMove') ? '' : `<button class="btn sm" onclick="moveForm(${e.id})">تسجيل حركة</button> `}${can('payroll') ? `<button class="btn alt sm" onclick="statement(${e.id})">قسيمة الراتب</button> ` : ''}${can('acct') ? `<button class="btn alt sm" onclick="acctOpen(${e.id})">كشف حساب</button> <button class="btn alt sm" onclick="waAll(${e.id})">واتساب</button> ` : ''}${can('editEmp') ? `${e.sals && e.sals.length > 1 ? `<button class="btn alt sm" onclick="salHistory(${e.id})">سجل الراتب</button> ` : ''}<button class="btn alt sm" onclick="empForm(${e.id})">تعديل</button> ` : ''}${can('delEmp') ? `<button class="btn del sm" onclick="delEmp(${e.id})">حذف</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون بعد. اضغط «إضافة موظف».</td></tr>'}</table></div>${pager('emps', empList().length)}`;
 }
 function viewMoves() {
   const rows = db.moves.filter(m => m.date.startsWith(month) && (!fEmp || m.emp == fEmp) && (!fType || m.type === fType)).sort((a, b) => byDT(b, a));
-  return `<h1>السحوبات والحركات</h1><p class="sub">${monthName(month)} — سحوبات وخصومات ومكافآت</p>
-  <div class="bar">${can('addMove') ? '<button class="btn" onclick="moveForm()">تسجيل سحب / حركة</button>' : ''}
+  return `<h1>السحوبات والحركات</h1><p class="sub">${monthName(month)} — سحوبات ومشتريات وخصومات ومكافآت</p>
+  <div class="bar">${can('addMove') ? '<button class="btn" onclick="moveForm()">تسجيل سحب / شراء / حركة</button>' : ''}
   <select onchange="fEmp=this.value;pages.moves=1;render()"><option value="">كل الموظفين</option>${db.employees.map(e => `<option value="${e.id}" ${fEmp == e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
   <select onchange="fType=this.value;pages.moves=1;render()"><option value="">كل الأنواع</option>${Object.entries(T).map(([k, v]) => `<option value="${k}" ${fType === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
   <div class="box"><table><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th>${usersOn() ? '<th>سجّلها</th>' : ''}<th></th></tr>
@@ -344,7 +360,7 @@ function viewPayroll() {
   return `<div class="ph"><h1>${esc(db.settings.company)}</h1></div><h1>كشف رواتب ${monthName(month)}</h1><p class="sub">الراتب + المكافآت − السحوبات − الخصومات − تسديد الدين = صافي المستحق. ما زاد من السحوبات عن الراتب يُرحَّل كدين للشهر التالي</p>
   <div class="bar noprint"><button class="btn brass" onclick="payPrint()">طباعة الكشف</button><button class="btn alt" onclick="exportCsv()">تصدير Excel (CSV)</button></div>
   <div class="box"><table class="pt"><tr><th>الموظف</th><th>الراتب</th><th>مكافآت</th><th>السحوبات</th><th>خصومات</th><th>تسديد دين</th><th>صافي المستحق</th><th>الدين المتبقي</th></tr>
-  ${paged('payroll', active()).map(e => { const s = stats(e); return `<tr><td><b>${esc(e.name)}</b> <button class="btn alt sm noprint" onclick="statement(${e.id})">قسيمة</button></td><td>${fmt(salAt(e, month))}</td><td>${fmt(s.b)}</td><td class="neg">${fmt(s.w)}</td><td>${fmt(s.d)}</td><td>${fmt(s.r)}${s.c ? `<br><small style="color:var(--mut)">+ كاش ${fmt(s.c)}</small>` : ''}${e.inst > 0 && s.prev > 0 && !s.r ? ` <button class="btn alt sm noprint" onclick="payInst(${e.id})">خصم القسط</button>` : ''}</td><td><b class="pos">${fmt(s.net)}</b></td><td class="${s.debt ? 'neg' : ''}">${fmt(s.debt)}</td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">لا يوجد موظفون</td></tr>'}
+  ${paged('payroll', active()).map(e => { const s = stats(e); return `<tr><td><b>${esc(e.name)}</b> <button class="btn alt sm noprint" onclick="statement(${e.id})">قسيمة</button></td><td>${fmt(salEff(e, month))}${propNote(e, month)}</td><td>${fmt(s.b)}</td><td class="neg">${fmt(s.w)}</td><td>${fmt(s.d)}</td><td>${fmt(s.r)}${s.c ? `<br><small style="color:var(--mut)">+ كاش ${fmt(s.c)}</small>` : ''}${e.inst > 0 && s.prev > 0 && !s.r ? ` <button class="btn alt sm noprint" onclick="payInst(${e.id})">خصم القسط</button>` : ''}</td><td><b class="pos">${fmt(s.net)}</b></td><td class="${s.debt ? 'neg' : ''}">${fmt(s.debt)}</td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">لا يوجد موظفون</td></tr>'}
   <tfoot><tr><td>الإجمالي</td><td>${fmt(t.sal)}</td><td>${fmt(t.b)}</td><td>${fmt(t.w)}</td><td>${fmt(t.d)}</td><td>${fmt(t.r)}</td><td>${fmt(t.net)}</td><td>${fmt(t.debt)}</td></tr></tfoot></table></div>${pager('payroll', active().length)}`;
 }
 function payInst(id) {
@@ -356,7 +372,7 @@ function payInst(id) {
 }
 function exportCsv() {
   const h = ['الموظف', 'الراتب', 'مكافآت', 'السحوبات', 'خصومات', 'تسديد دين', 'الصافي', 'الدين المتبقي'];
-  const r = active().map(e => { const s = stats(e); return [/^[=+\-@]/.test(e.name) ? "'" + e.name : e.name, salAt(e, month), s.b, s.w, s.d, s.r, s.net, s.debt]; });
+  const r = active().map(e => { const s = stats(e); return [/^[=+\-@]/.test(e.name) ? "'" + e.name : e.name, salEff(e, month), s.b, s.w, s.d, s.r, s.net, s.debt]; });
   api.saveText(`كشف-رواتب-${month}.csv`, [h, ...r].map(x => x.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n'));
 }
 /* ---------- الكشف السنوي ---------- */
@@ -416,7 +432,7 @@ const ANCSS = `.an{--ink:#12312f;--ink2:#1d4a46;--brass:#b8862b;--red:#b23a48;--
 .ac-row{display:grid;grid-template-columns:110px 96px 1fr 120px 130px;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid #edf2f1}.ac-row:last-child{border-bottom:0}
 .ac-dt small{display:block;color:var(--mut);font-size:11px}
 .ac-p{justify-self:start;font-size:12px;font-weight:700;border-radius:20px;padding:2px 12px}
-.ac-p.withdraw{background:#f7e3e6;color:var(--red)}.ac-p.deduct{background:#f5ead2;color:#8a6118}.ac-p.cash{background:#e6e0f3;color:#5a3f8c}.ac-p.repay{background:#dde7f3;color:#2b5a8c}.ac-p.bonus{background:#dcefe6;color:var(--green)}
+.ac-p.withdraw{background:#f7e3e6;color:var(--red)}.ac-p.buy{background:#dff0f3;color:#1b6577}.ac-p.deduct{background:#f5ead2;color:#8a6118}.ac-p.cash{background:#e6e0f3;color:#5a3f8c}.ac-p.repay{background:#dde7f3;color:#2b5a8c}.ac-p.bonus{background:#dcefe6;color:var(--green)}
 .ac-nt{color:#4a625f;font-size:12.5px}.ac-am{font-weight:800;font-size:15px;text-align:left;font-variant-numeric:tabular-nums}.ac .pos{color:var(--green)}.ac .neg{color:var(--red)}
 .ac-rm{text-align:left;font-variant-numeric:tabular-nums;font-size:13px}.ac-rm small{display:block;color:var(--mut);font-size:10px}
 .ac-sig{margin-top:36px;display:flex;justify-content:space-between}.ac-sig span{width:200px;border-top:1px solid var(--ink);padding-top:6px;text-align:center;color:var(--mut);font-size:12px}`;
@@ -435,7 +451,7 @@ function annualData(y) {
     const rows = months.map(mo => {
       const label = new Date(mo + '-01').toLocaleDateString('ar', { month: 'long', timeZone: 'UTC' });
       if (mo > cur || !worked(e, mo) || (e.active === false && !hasMoves(e, mo))) return { mo, label, empty: true };
-      const s = statsAt(e, mo), r = { mo, label, sal: salAt(e, mo), b: s.b, w: s.w, d: s.d, r: s.r, net: s.net, debt: s.debt };
+      const s = statsAt(e, mo), r = { mo, label, sal: salEff(e, mo), b: s.b, w: s.w, d: s.d, r: s.r, net: s.net, debt: s.debt };
       ['sal', 'b', 'w', 'd', 'r', 'net'].forEach(k => { tot[k] += r[k]; all[k] += r[k]; });
       return r;
     });
@@ -471,12 +487,12 @@ function viewAnnual() {
 }
 function annualDetail(i) {
   const D = annualCache, e = D.emps[i]; if (!e) return;
-  const ws = db.moves.filter(m => m.emp === e.id && m.type === 'withdraw' && m.date.startsWith(D.year + '-')).sort(byDT);
+  const ws = db.moves.filter(m => m.emp === e.id && (m.type === 'withdraw' || m.type === 'buy') && m.date.startsWith(D.year + '-')).sort(byDT);
   const tw = ws.reduce((a, m) => a + m.amount, 0), m = $('#modal'), cur = esc(D.currency);
   m.innerHTML = `<div class="dlg an" style="width:860px;max-width:94vw">
     <div class="an-ch" style="border-radius:10px 10px 0 0;border:1px solid var(--line)"><div><b style="font-size:18px">${esc(e.name)}</b><span>${esc(e.job)}</span></div>${anChips(e)}</div>
-    <h3 class="an-h">سحوبات سنة <bdi dir="ltr">${D.year}</bdi><small>عدد السحوبات: ${ws.length} — الإجمالي: ${tw.toLocaleString('en-US')} ${cur}</small></h3>
-    ${ws.length ? `<table class="an-t"><thead><tr><th style="width:50px">#</th><th>التاريخ</th><th>المبلغ</th><th>الملاحظة</th></tr></thead><tbody>${ws.map((w, k) => `<tr><td>${k + 1}</td><td>${esc(dtx(w))}</td><td class="neg">${an(w.amount)}</td><td style="text-align:right">${esc(w.note) || '<span class="mut">–</span>'}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="2">الإجمالي</td><td class="neg">${an(tw)}</td><td></td></tr></tfoot></table>` : '<p class="empty">لا توجد سحوبات لهذا الموظف في هذه السنة.</p>'}
+    <h3 class="an-h">سحوبات ومشتريات سنة <bdi dir="ltr">${D.year}</bdi><small>عدد الحركات: ${ws.length} — الإجمالي: ${tw.toLocaleString('en-US')} ${cur}</small></h3>
+    ${ws.length ? `<table class="an-t"><thead><tr><th style="width:50px">#</th><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>الملاحظة / تفاصيل الشراء</th></tr></thead><tbody>${ws.map((w, k) => `<tr><td>${k + 1}</td><td>${esc(dtx(w))}</td><td>${T[w.type]}</td><td class="neg">${an(w.amount)}</td><td style="text-align:right">${esc(w.note) || '<span class="mut">–</span>'}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3">الإجمالي</td><td class="neg">${an(tw)}</td><td></td></tr></tfoot></table>` : '<p class="empty">لا توجد سحوبات أو مشتريات لهذا الموظف في هذه السنة.</p>'}
     <h3 class="an-h">التفصيل الشهري<small>المبالغ بالـ ${cur}</small></h3>${anTable(e)}
     <div class="act" style="display:flex;gap:10px;margin-top:16px"><button class="btn" id="cl">إغلاق</button></div></div>`;
   m.classList.add('on'); $('#cl').onclick = () => m.classList.remove('on');
@@ -500,7 +516,7 @@ function acctData(id, from, to) {
   for (let mo = from, n = 0; mo <= to && n < 120; mo = nextMonth(mo), n++) {
     const wk = worked(e, mo), ms = db.moves.filter(x => x.emp === e.id && x.date.startsWith(mo)).sort(byDT);
     if (!wk && !ms.length) continue;
-    const s = statsAt(e, mo), label = monthName(mo), sal = wk ? salAt(e, mo) : 0;
+    const s = statsAt(e, mo), label = monthName(mo), sal = wk ? salEff(e, mo) : 0;
     rows.push({ mo, label, sal, b: s.b, w: s.w, d: s.d, r: s.r, c: s.c, net: s.net, debt: s.debt });
     tot.sal += sal; ['b', 'w', 'd', 'r', 'c'].forEach(k => tot[k] += s[k]);
     let rem = sal; /* المتبقي من راتب الشهر بعد كل حركة (السالب = زيادة عن الراتب تُرحَّل ديناً) */
@@ -515,7 +531,7 @@ function acctData(id, from, to) {
 }
 function acctHTML(D) {
   const cur = esc(D.currency), N = v => Number(v).toLocaleString('en-US');
-  const sg = { withdraw: '−', deduct: '−', repay: '−', cash: '−', bonus: '+' };
+  const sg = { withdraw: '−', buy: '−', deduct: '−', repay: '−', cash: '−', bonus: '+' };
   const tile = (t, v, c) => `<div class="ac-t ${c}"><small>${t}</small><b>${N(v)}<i>${cur}</i></b></div>`;
   const byMo = []; D.moves.forEach(x => { let g = byMo.find(g => g.mo === x.mo); if (!g) byMo.push(g = { mo: x.mo, label: x.label, list: [] }); g.list.push(x); });
   const mv = byMo.map(g => `<div class="ac-mo"><div class="ac-mh"><b>${g.label}</b><span>${g.list.length} حركة</span></div>` + g.list.map(x => `<div class="ac-row"><div class="ac-dt"><bdi dir="ltr">${esc(x.date)}</bdi>${x.time ? `<small><bdi dir="ltr">${esc(x.time)}</bdi></small>` : ''}</div><span class="ac-p ${x.type}">${T[x.type]}</span><div class="ac-nt">${esc(x.note) || '<span class="mut">—</span>'}</div><div class="ac-am ${x.type === 'bonus' ? 'pos' : 'neg'}">${sg[x.type]} ${N(x.amount)}</div><div class="ac-rm ${x.rem < 0 ? 'neg' : ''}"><small>المتبقي من الراتب</small>${N(x.rem)}</div></div>`).join('') + '</div>').join('');
